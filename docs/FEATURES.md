@@ -45,7 +45,7 @@ Each feature lists what "done" means. Build order is at the bottom.
 
 ## 7. Add
 
-- A "+" button opens a form with a choice of: Task, Step, New project, New goal.
+- A "+" button opens a form with a choice of: Task, Step, Project (new), Goal (new).
 - Task: item (required), due date, notes, device. Saved to Planner Log with `Source` = `Task` and `Date Added` = today.
 - Step: project or goal (picked from a list), phase (suggestions from that project's phases), step (required), details, flag, device. Saved right after that project's last open step.
 - New project or goal: name (required), first step (required), phase, details, device. A new project gets the next `#`.

@@ -1,0 +1,171 @@
+// Tab and column definitions, and conversion between sheet rows and items.
+// Columns are found by header text, so their order in the sheet doesn't matter.
+
+export const TABS = {
+  projects: {
+    title: 'Projects',
+    archive: 'Projects Archive',
+    idPrefix: 'P',
+    fields: {
+      num: { header: '#', type: 'number' },
+      name: { header: 'Project or goal', type: 'text', required: true },
+      type: { header: 'Type', type: 'text', required: true },
+      phase: { header: 'Phase', type: 'text' },
+      task: { header: 'Task', type: 'text', required: true },
+      flag: { header: 'Flag', type: 'text' },
+      done: { header: 'Done', type: 'bool', required: true },
+      details: { header: 'Details', type: 'text' },
+      device: { header: 'Device', type: 'text' },
+      doneOn: { header: 'Done on', type: 'date', required: true, format: 'yyyy-mm-dd' },
+      id: { header: 'ID', type: 'text', required: true },
+    },
+  },
+  tasks: {
+    title: 'Planner Log',
+    archive: 'Planner Log Archive',
+    idPrefix: 'T',
+    fields: {
+      added: { header: 'Date Added', type: 'date', format: 'yyyy-mm-dd' },
+      item: { header: 'Item', type: 'text', required: true },
+      source: { header: 'Source', type: 'text' },
+      due: { header: 'Due', type: 'date', format: 'ddd mmm d, yyyy' },
+      done: { header: 'Done', type: 'bool', required: true },
+      skip: { header: 'Skip', type: 'bool' },
+      notes: { header: 'Notes', type: 'text' },
+      device: { header: 'Device', type: 'text' },
+      doneOn: { header: 'Done on', type: 'date', required: true, format: 'yyyy-mm-dd' },
+      id: { header: 'ID', type: 'text', required: true },
+    },
+  },
+};
+
+export const DEVICES = ['', 'Computer', 'Desktop'];
+export const ARCHIVED_ON = 'Archived on';
+
+// ---- Dates. The sheet stores dates as serial numbers (days since 1899-12-30).
+
+const EPOCH = Date.UTC(1899, 11, 30);
+const DAY = 86400000;
+
+export function todaySerial(now = new Date()) {
+  return Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - EPOCH) / DAY);
+}
+
+export function serialToISO(serial) {
+  if (serial === null || serial === undefined || serial === '') return '';
+  const d = new Date(EPOCH + Math.floor(serial) * DAY);
+  return d.toISOString().slice(0, 10);
+}
+
+export function isoToSerial(iso) {
+  if (!iso) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return null;
+  return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - EPOCH) / DAY);
+}
+
+export function serialToDate(serial) {
+  const d = new Date(EPOCH + Math.floor(serial) * DAY);
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+// ---- Header mapping
+
+// Returns { fieldKey: columnIndex } for one tab, plus the list of missing required headers.
+export function mapColumns(tabKey, headerRow) {
+  const fields = TABS[tabKey].fields;
+  const cols = {};
+  const missing = [];
+  const normalized = (headerRow || []).map((h) => String(h ?? '').trim().toLowerCase());
+  for (const [key, def] of Object.entries(fields)) {
+    const i = normalized.indexOf(def.header.toLowerCase());
+    if (i >= 0) cols[key] = i;
+    else if (def.required) missing.push(def.header);
+  }
+  return { cols, missing };
+}
+
+// ---- Value normalization
+
+function asBool(v) {
+  if (v === true || v === false) return v;
+  if (typeof v === 'string') return v.trim().toUpperCase() === 'TRUE';
+  return false;
+}
+
+function asSerial(v) {
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string' && v.trim()) {
+    const s = isoToSerial(v.trim());
+    if (s !== null) return s;
+    const parsed = new Date(v);
+    if (!isNaN(parsed)) return todaySerial(parsed);
+  }
+  return null;
+}
+
+function asText(v) {
+  if (v === null || v === undefined) return '';
+  return String(v);
+}
+
+function asNumber(v) {
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string' && v.trim() !== '' && !isNaN(+v)) return +v;
+  return null;
+}
+
+// Turns one sheet row into an item. `index` is the 0-based data row (sheet row = index + 2).
+export function rowToItem(tabKey, row, cols, index) {
+  const fields = TABS[tabKey].fields;
+  const item = { kind: tabKey, index };
+  for (const [key, def] of Object.entries(fields)) {
+    const raw = cols[key] === undefined ? undefined : row[cols[key]];
+    if (def.type === 'bool') item[key] = asBool(raw);
+    else if (def.type === 'date') item[key] = asSerial(raw);
+    else if (def.type === 'number') item[key] = asNumber(raw);
+    else item[key] = asText(raw).trim();
+  }
+  if (tabKey === 'tasks') item.finished = item.done || item.skip;
+  else item.finished = item.done;
+  return item;
+}
+
+export function isBlankItem(item) {
+  return item.kind === 'projects' ? !item.name && !item.task : !item.item;
+}
+
+// Converts a field value to a Sheets API CellData for updateCells.
+export function toCell(type, value) {
+  if (value === null || value === undefined || value === '') return {};
+  if (type === 'bool') return { userEnteredValue: { boolValue: !!value } };
+  if (type === 'date') {
+    const serial = typeof value === 'number' ? value : isoToSerial(value);
+    return serial === null ? {} : { userEnteredValue: { numberValue: serial } };
+  }
+  if (type === 'number') return { userEnteredValue: { numberValue: Number(value) } };
+  return { userEnteredValue: { stringValue: String(value) } };
+}
+
+export function newId(prefix, existing) {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  for (;;) {
+    let s = '';
+    const bytes = crypto.getRandomValues(new Uint8Array(6));
+    for (const b of bytes) s += chars[b % chars.length];
+    if (!/[a-z]/.test(s)) continue;
+    const id = `${prefix}-${s}`;
+    if (!existing || !existing.has(id)) return id;
+  }
+}
+
+// Device filter: which Device values each mode shows.
+export function deviceAllowed(device, mode) {
+  const d = (device || '').trim().toLowerCase();
+  switch (mode) {
+    case 'phone': return d === '';
+    case 'laptop': return d === 'computer';
+    case 'desktop': return d === 'computer' || d === 'desktop';
+    default: return true;
+  }
+}
