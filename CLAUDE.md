@@ -1,0 +1,33 @@
+# Working on Claude Hub
+
+A static web app (no build step) that edits the Claude Hub Google Sheet. Read `docs/SHEET.md` before touching anything that reads or writes the sheet, and `docs/FEATURES.md` for what each feature must do.
+
+## Rules
+
+- **No build tools, no frameworks, no npm dependencies.** Plain HTML, CSS and ES modules, so the site deploys as-is to GitHub Pages and stays easy to edit. The only outside script is Google Identity Services, loaded from `accounts.google.com`.
+- **Find columns by header name, never by position.** Use the column maps in `js/schema.js`.
+- **Find rows by `ID`, never by a remembered row number.** Re-read the ID column right before writing (`js/sheets.js` does this). Claude and the sheet's owner edit the same tabs.
+- **Write typed values through `batchUpdate` (`updateCells`),** not `values.update` with USER_ENTERED, so text never turns into numbers, dates or formulas.
+- **Never delete data without archiving it first.** The archive step writes to the archive tab, then deletes.
+- **Never put secrets in the repo.** The OAuth client ID in `js/config.js` is public by design. The spreadsheet ID is entered by the user and kept in `localStorage`.
+- **Phone first.** Check every UI change at 390 px wide. Tap targets at least 44 px.
+- **Keep demo mode working** (`?demo=1`). It's how changes get tested without a Google account.
+- When you change the service worker's cached files, bump `CACHE_VERSION` in `sw.js`.
+
+## Layout
+
+- `index.html`: the page shell.
+- `css/styles.css`: all styles, light and dark.
+- `js/config.js`: client ID and constants.
+- `js/auth.js`: Google sign-in (token client).
+- `js/schema.js`: tab and column definitions, row parsing.
+- `js/sheets.js`: the Google Sheets backend.
+- `js/demo.js`: the in-memory demo backend with sample data.
+- `js/store.js`: app state and every action (toggle, add, edit, delete, archive). Talks to a backend.
+- `js/ui.js`: rendering and event handling.
+- `js/app.js`: startup.
+- `sw.js`, `manifest.webmanifest`, `icons/`: installable app.
+
+## Testing
+
+Serve with `python3 -m http.server 8000` and open `http://localhost:8000/?demo=1`. `tests/smoke.mjs` drives demo mode with Playwright: `node tests/smoke.mjs`.
