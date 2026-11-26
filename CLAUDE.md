@@ -30,4 +30,4 @@ A static web app (no build step) that edits the Claude Hub Google Sheet. Read `d
 
 ## Testing
 
-Serve with `python3 -m http.server 8000` and open `http://localhost:8000/?demo=1`. `tests/smoke.mjs` drives demo mode with Playwright: `node tests/smoke.mjs`.
+Serve with `python3 -m http.server 8000` and open `http://localhost:8000/?demo=1`. `tests/smoke.mjs` drives demo mode with Playwright and checks every flow against the demo backend: `NODE_PATH=$(npm root -g) node tests/smoke.mjs` (set `SHOTS=<dir>` to save screenshots). The demo backend applies the same `batchUpdate` requests the real one sends, so a passing run means the request logic is right; the request shapes themselves were checked once against the real API on a copy of the sheet.

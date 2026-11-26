@@ -1,0 +1,154 @@
+// In-memory backend with made-up sample data, for ?demo=1. It applies the same
+// batchUpdate requests the real backend sends, so it exercises the same code.
+import { TABS, ARCHIVED_ON, todaySerial } from './schema.js';
+
+const T = todaySerial();
+
+const PROJECT_HEADER = ['#', 'Project or goal', 'Type', 'Phase', 'Task', 'Flag', 'Done', 'Details', 'Device', 'Done on', 'ID'];
+const TASK_HEADER = ['Date Added', 'Item', 'Source', 'Due', 'Done', 'Skip', 'Notes', 'Device', 'Done on', 'ID'];
+
+function p(num, name, type, phase, task, flag, done, details, device, doneOn, id) {
+  return [num, name, type, phase, task, flag, done, details, device, doneOn ?? '', id];
+}
+
+const PROJECT_ROWS = [
+  p('', 'Learn conversational Spanish', 'Goal', '', 'Finish the first 20 lessons', '', false, '', '', null, 'P-dm01aa'),
+  p('', 'Learn conversational Spanish', 'Goal', '', 'Watch one show with Spanish subtitles', '', false, '', '', null, 'P-dm02ab'),
+  p(1, 'Robot arm controller', 'Project', '[1] Planning', 'Write the README with goals and parts list', '', true, '', 'Computer', T - 2, 'P-dm03ac'),
+  p(1, 'Robot arm controller', 'Project', '[2] Hardware', 'Model the base plate in CAD', 'IMPORTANT', false, 'Use the 3 mm aluminium sheet dimensions from the parts list.', 'Desktop', null, 'P-dm04ad'),
+  p(1, 'Robot arm controller', 'Project', '[2] Hardware', 'Order the servo motors', '', false, '', '', null, 'P-dm05ae'),
+  p(1, 'Robot arm controller', 'Project', '[3] Firmware', 'Set up the PlatformIO project', '', false, 'pio project init --board uno', 'Computer', null, 'P-dm06af'),
+  p(1, 'Robot arm controller', 'Project', '[3] Firmware', 'Write the inverse kinematics function', 'CRITICAL', false, '', 'Computer', null, 'P-dm07ag'),
+  p(2, 'Budget tracker', 'Project', '', 'Add a monthly summary chart', '', false, '', 'Computer', null, 'P-dm08ah'),
+  p(2, 'Budget tracker', 'Project', '', 'Decide which categories to merge', '', false, '', '', null, 'P-dm09ai'),
+  p(2, 'Budget tracker', 'Project', '', 'Import last year of bank exports', '', true, '', 'Computer', T - 120, 'P-dm10aj'),
+  p('', 'Run a half marathon', 'Goal', 'Base building', 'Run 3 times a week for a month', '', false, '', '', null, 'P-dm11ak'),
+  p('', 'Run a half marathon', 'Goal', 'Base building', 'Buy new running shoes', '', true, '', '', T, 'P-dm12al'),
+  p('', 'Run a half marathon', 'Goal', 'Race', 'Sign up for the spring race', '', false, '', '', null, 'P-dm13am'),
+  p(3, 'Portfolio website', 'Project', '', 'Publish the site', '', true, '', 'Computer', T - 3, 'P-dm14an'),
+  p(3, 'Portfolio website', 'Project', '', 'Fix the mobile navbar', 'MOBILE', true, '', 'Computer', T - 1, 'P-dm15ao'),
+];
+
+function t(added, item, source, due, done, skip, notes, device, doneOn, id) {
+  return [added, item, source, due ?? '', done, skip, notes, device, doneOn ?? '', id];
+}
+
+const TASK_ROWS = [
+  t(T - 3, 'Physics problem set 7', 'Canvas', T - 1, false, false, 'Hard copy, due at 5 PM', '', null, 'T-dm01ba'),
+  t(T - 3, 'Calculus quiz 4', 'Canvas', T, false, false, '', 'Computer', null, 'T-dm02bb'),
+  t(T - 2, 'Reading: chapter 9', 'Canvas', T + 2, false, false, '', '', null, 'T-dm03bc'),
+  t(T - 2, 'Lab report: tensile test', 'Canvas', T + 5, false, false, 'Use the template from week 3', 'Computer', null, 'T-dm04bd'),
+  t(T - 1, 'Reply to the club advisor about the meeting time', 'Email follow-up', '', false, false, 'No reply since last week', '', null, 'T-dm05be'),
+  t(T - 1, 'Follow up with the recruiter', 'Email follow-up', '', false, true, 'No reply in 3 weeks', '', T - 1, 'T-dm06bf'),
+  t(T - 4, 'Pick up groceries', 'Task', T - 2, true, false, '', '', T - 2, 'T-dm07bg'),
+  t(T - 1, 'Set up the backup script on the desktop', 'Task', '', false, false, '', 'Desktop', null, 'T-dm08bh'),
+  t(T, 'Book a dentist appointment', 'Task', T + 7, false, false, '', '', null, 'T-dm09bi'),
+  t(T - 100, 'Renew library card', 'Task', T - 95, true, false, '', '', T - 95, 'T-dm10bj'),
+];
+
+export class DemoBackend {
+  constructor() {
+    this.title = 'Claude Hub (demo)';
+    this.grids = {
+      0: [PROJECT_HEADER, ...PROJECT_ROWS.map((r) => [...r])],
+      1: [TASK_HEADER, ...TASK_ROWS.map((r) => [...r])],
+      2: [[...PROJECT_HEADER, ARCHIVED_ON]],
+      3: [[...TASK_HEADER, ARCHIVED_ON]],
+    };
+    this.ids = { [TABS.projects.title]: 0, [TABS.tasks.title]: 1, [TABS.projects.archive]: 2, [TABS.tasks.archive]: 3 };
+    this.log = [];
+  }
+
+  async delay() { await new Promise((r) => setTimeout(r, 120)); }
+
+  tab(sheetId) {
+    const grid = this.grids[sheetId];
+    return { sheetId, header: [...grid[0]], rows: grid.slice(1).map((r) => [...r]) };
+  }
+
+  async load() {
+    await this.delay();
+    return {
+      title: this.title,
+      tabs: { projects: this.tab(0), tasks: this.tab(1) },
+      archives: {
+        projects: { sheetId: 2, header: [...this.grids[2][0]] },
+        tasks: { sheetId: 3, header: [...this.grids[3][0]] },
+      },
+    };
+  }
+
+  async getTab(key) {
+    await this.delay();
+    return this.tab(this.ids[TABS[key].title]);
+  }
+
+  async batchUpdate(requests) {
+    await this.delay();
+    // Validate everything first so a bad batch changes nothing, like the real API.
+    const snapshot = JSON.stringify(this.grids);
+    try {
+      for (const r of requests) this.apply(r);
+    } catch (e) {
+      this.grids = JSON.parse(snapshot);
+      throw e;
+    }
+    this.log.push(requests);
+    return { replies: requests.map(() => ({})) };
+  }
+
+  apply(r) {
+    const [type] = Object.keys(r);
+    const body = r[type];
+    if (type === 'insertDimension') {
+      const g = this.grid(body.range.sheetId);
+      if (body.range.dimension !== 'ROWS') throw new Error('demo: only ROWS');
+      const n = body.range.endIndex - body.range.startIndex;
+      if (body.range.startIndex > g.length + 1000) throw new Error('demo: insert out of range');
+      while (g.length < body.range.startIndex) g.push([]);
+      g.splice(body.range.startIndex, 0, ...Array.from({ length: n }, () => []));
+    } else if (type === 'deleteDimension') {
+      const g = this.grid(body.range.sheetId);
+      if (body.range.startIndex < 1) throw new Error('demo: refusing to delete the header');
+      g.splice(body.range.startIndex, body.range.endIndex - body.range.startIndex);
+    } else if (type === 'updateCells') {
+      if (!body.start) throw new Error('demo: updateCells needs start');
+      if (body.fields !== 'userEnteredValue') throw new Error('demo: unexpected fields ' + body.fields);
+      const g = this.grid(body.start.sheetId);
+      body.rows.forEach((row, i) => {
+        const ri = body.start.rowIndex + i;
+        while (g.length <= ri) g.push([]);
+        (row.values || []).forEach((cell, j) => {
+          const ci = body.start.columnIndex + j;
+          while (g[ri].length <= ci) g[ri].push('');
+          g[ri][ci] = cellValue(cell);
+        });
+      });
+    } else if (type === 'appendCells') {
+      const g = this.grid(body.sheetId);
+      let last = g.length - 1;
+      while (last > 0 && g[last].every((v) => v === '' || v === undefined)) last--;
+      g.splice(last + 1, 0, ...body.rows.map((row) => (row.values || []).map(cellValue)));
+    } else if (type === 'setDataValidation' || type === 'repeatCell') {
+      this.grid(body.range.sheetId);
+    } else {
+      throw new Error('demo: unsupported request ' + type);
+    }
+  }
+
+  grid(sheetId) {
+    const g = this.grids[sheetId];
+    if (!g) throw new Error('demo: no sheet ' + sheetId);
+    return g;
+  }
+}
+
+function cellValue(cell) {
+  const v = cell && cell.userEnteredValue;
+  if (!v) return '';
+  if ('boolValue' in v) return v.boolValue;
+  if ('numberValue' in v) return v.numberValue;
+  if ('stringValue' in v) return v.stringValue;
+  if ('formulaValue' in v) throw new Error('demo: formulas are not written by this app');
+  return '';
+}

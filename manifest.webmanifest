@@ -1,0 +1,16 @@
+{
+  "name": "Claude Hub",
+  "short_name": "Claude Hub",
+  "description": "Check off and add tasks, project steps and goals in the Claude Hub sheet.",
+  "start_url": "./#/tasks",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f5f8",
+  "theme_color": "#1f3863",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
