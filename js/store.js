@@ -79,27 +79,34 @@ export class Store {
     this.priority = parsePriority(data.priority);
   }
 
-  // Every project and goal name, best first: the Project Priority order, then
-  // anything not listed there in sheet order.
-  ranking() {
-    const names = [];
-    const seen = new Set();
-    for (const n of this.priority || []) if (!seen.has(n)) { seen.add(n); names.push(n); }
-    const existing = new Set(this.items.projects.map((i) => i.name));
-    const ranked = names.filter((n) => existing.has(n));
-    for (const i of this.items.projects) if (i.name && !seen.has(i.name)) { seen.add(i.name); ranked.push(i.name); }
-    return ranked;
+  // Names of one type ('Project' or 'Goal'), best first: Project Priority
+  // order, then anything not ranked there in sheet order.
+  ranking(type) {
+    const names = [...new Set(this.items.projects.filter((i) => i.type === type && i.name).map((i) => i.name))];
+    const pos = new Map((this.priority || []).map((n, i) => [n, i]));
+    const sheet = new Map(names.map((n, i) => [n, i]));
+    const at = (n) => (pos.has(n) ? pos.get(n) : Infinity);
+    return names.sort((a, b) => at(a) - at(b) || sheet.get(a) - sheet.get(b));
   }
 
-  // Saves a new order. `names` is every project and goal, best first. Rows in
-  // Project Priority are moved whole (every column), so notes stay with their
-  // project, and rows Claude added in the meantime are kept, after these.
-  reorder(names) {
+  // Projects or goals with at least one open step (on any device).
+  isActive(name, type) {
+    return this.items.projects.some((i) => i.name === name && i.type === type && !i.finished);
+  }
+
+  // Saves a new order for one type. `names` is every active project (or goal),
+  // best first. The tab is rewritten as: active projects numbered 1..n, active
+  // goals numbered 1..m, then every other row with Priority left blank. Whole
+  // rows move, so notes stay with their project, and nothing is removed.
+  reorder(type, names) {
+    const other = type === 'Project' ? 'Goal' : 'Project';
+    const otherNames = this.ranking(other).filter((n) => this.isActive(n, other));
+    const projects = type === 'Project' ? names : otherNames;
+    const goals = type === 'Goal' ? names : otherNames;
     return this.mutate(
       () => {
-        const listed = new Set(this.priority || []);
-        // Locally the list becomes exactly the new order, plus names only the tab knows.
-        this.priority = [...names, ...[...listed].filter((n) => !names.includes(n))];
+        const ranked = [...projects, ...goals];
+        this.priority = [...ranked, ...(this.priority || []).filter((n) => !ranked.includes(n))];
       },
       async () => {
         const tab = await this.backend.getPriority();
@@ -107,27 +114,29 @@ export class Store {
         const { cols, missing } = mapFields(PRIORITY.fields, tab.header);
         if (missing.length) throw new SchemaError(`"${PRIORITY.title}" is missing: ${missing.join(', ')}.`);
         const width = Math.max(tab.header.length, ...tab.rows.map((r) => r.length), ...Object.values(cols).map((c) => c + 1));
-        const rows = tab.rows.map((r) => [...r]);
+        const rows = tab.rows.map((r) => Array.from({ length: width }, (_, c) => r[c] ?? ''));
         const nameOf = (r) => String(r[cols.name] ?? '').trim();
         const used = new Set();
-        const ordered = [];
-        for (const n of names) {
-          const i = rows.findIndex((r, j) => !used.has(j) && nameOf(r) === n);
-          if (i >= 0) { used.add(i); ordered.push(rows[i]); continue; }
-          const fresh = Array.from({ length: width }, () => '');
-          fresh[cols.name] = n;
-          ordered.push(fresh);
-        }
-        // Rows not in `names` (added elsewhere, or blank) keep their relative order at the end.
-        rows.forEach((r, j) => { if (!used.has(j)) ordered.push(r); });
-        let rank = 0;
-        const values = ordered.map((r) => {
-          const out = Array.from({ length: width }, (_, c) => r[c] ?? '');
-          if (nameOf(out)) out[cols.rank] = ++rank;
-          return { values: out.map(rawCell) };
+        const take = (n, t, rank) => {
+          let i = rows.findIndex((r, j) => !used.has(j) && nameOf(r) === n);
+          let row;
+          if (i >= 0) { used.add(i); row = rows[i]; } else { row = Array.from({ length: width }, () => ''); row[cols.name] = n; }
+          row[cols.rank] = rank;
+          if (cols.type !== undefined) row[cols.type] = t;
+          return row;
+        };
+        const out = [
+          ...projects.map((n, i) => take(n, 'Project', i + 1)),
+          ...goals.map((n, i) => take(n, 'Goal', i + 1)),
+        ];
+        // Everything else (finished, no open steps, or unknown) stays, unranked.
+        rows.forEach((r, j) => {
+          if (used.has(j)) return;
+          if (nameOf(r)) r[cols.rank] = '';
+          out.push(r);
         });
         await this.backend.batchUpdate([
-          { updateCells: { start: { sheetId: tab.sheetId, rowIndex: 1, columnIndex: 0 }, rows: values, fields: 'userEnteredValue' } },
+          { updateCells: { start: { sheetId: tab.sheetId, rowIndex: 1, columnIndex: 0 }, rows: out.map((r) => ({ values: r.map(rawCell) })), fields: 'userEnteredValue' } },
         ]);
       },
     );

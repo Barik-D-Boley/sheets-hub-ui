@@ -47,12 +47,13 @@ const TASK_ROWS = [
   t(T - 100, 'Renew library card', 'Task', T - 95, true, false, '', '', T - 95, 'T-dm10bj'),
 ];
 
-// Ranked list. Portfolio website isn't listed, so it sorts after these.
+// Old-style mixed ranking, as the tab looked before projects and goals were
+// numbered separately. Portfolio website is finished, so it isn't ranked.
 const PRIORITY_ROWS = [
-  [1, 'Run a half marathon', 'Race is in April'],
-  [2, 'Robot arm controller', ''],
-  [3, 'Learn conversational Spanish', ''],
-  [4, 'Budget tracker', 'Nice to have'],
+  [1, 'Run a half marathon', 'Race is in April', 'Goal'],
+  [2, 'Robot arm controller', '', 'Project'],
+  [3, 'Learn conversational Spanish', '', 'Goal'],
+  [4, 'Budget tracker', 'Nice to have', 'Project'],
 ];
 
 export class DemoBackend {
@@ -63,7 +64,7 @@ export class DemoBackend {
       1: [TASK_HEADER, ...TASK_ROWS.map((r) => [...r])],
       2: [[...PROJECT_HEADER, ARCHIVED_ON]],
       3: [[...TASK_HEADER, ARCHIVED_ON]],
-      4: [['Priority', 'Project or goal', 'Notes'], ...PRIORITY_ROWS.map((r) => [...r])],
+      4: [['Priority', 'Project or goal', 'Notes', 'Type'], ...PRIORITY_ROWS.map((r) => [...r])],
     };
     this.ids = { [TABS.projects.title]: 0, [TABS.tasks.title]: 1, [TABS.projects.archive]: 2, [TABS.tasks.archive]: 3, [PRIORITY.title]: 4 };
     this.log = [];
