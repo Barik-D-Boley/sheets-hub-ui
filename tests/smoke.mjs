@@ -58,6 +58,19 @@ check((await grid(2)).find((r) => r[10] === 'P-dm10aj')?.[11] > 40000, 'Archived
 
 // Tasks view
 check(await page.locator('.section-head.is-overdue').count() === 1, 'overdue section shows');
+const heads = await page.locator('.section-head').evaluateAll((els) => els.map((e) => e.firstChild.textContent.trim()));
+check(heads[0] === 'Overdue' && heads[1] === 'No due date', 'no-due-date tasks sit right under overdue');
+check(await page.locator('.row.cat-homework .chip.cat-homework', { hasText: 'Homework' }).count() >= 2, 'tasks show their category');
+
+// Category chips
+await page.locator('.cat-chip[data-cat="calling"]').click();
+check(await page.locator('.list .row').count() === 1 && await page.locator('text=Text the youth leaders about Sunday').count() === 1, 'calling chip shows only calling tasks');
+await page.locator('.cat-chip[data-cat="homework"]').click();
+check(await page.locator('.list .row').evaluateAll((els) => els.length === 4 && els.every((e) => e.classList.contains('cat-homework'))), 'homework chip shows only homework');
+await page.locator('#fab').click();
+check((await page.inputValue('select[name="source"]')) === 'Canvas', 'add form defaults to the chosen category');
+await page.locator('button[value="cancel"]').click();
+await page.locator('.cat-chip[data-cat="all"]').click();
 check(await page.locator('text=Follow up with the recruiter').count() === 0, 'skipped task hidden');
 await shot('01-tasks');
 
@@ -106,7 +119,33 @@ check(await page.locator('text=Email the lab TA').count() === 1, 'added task sho
 await page.goto(base + '?demo=1#/projects');
 await settle();
 await shot('03-projects');
-await page.locator('.card', { hasText: 'Robot arm controller' }).click();
+const projOrder = await page.locator('.proj-name').allTextContents();
+check(projOrder[0] === 'Robot arm controller' && projOrder[1] === 'Budget tracker', 'projects follow Project Priority');
+check(await page.locator('.proj', { hasText: 'Robot arm controller' }).locator('.row-title', { hasText: 'Order the servo motors' }).count() === 1, 'project steps show without opening it');
+check(await page.locator('.proj', { hasText: 'Robot arm controller' }).locator('.phase-label', { hasText: '[3] Firmware' }).count() === 1
+  && await page.locator('.row.is-indented', { hasText: 'Set up the PlatformIO project' }).count() === 1, 'steps are indented under their phase');
+
+// Reorder by dragging Budget tracker to the top
+await page.locator('[data-action="reorder"]').click();
+await page.waitForTimeout(400); // let the sheet finish sliding up before measuring
+const handle = page.locator('.ro-item', { hasText: 'Budget tracker' }).locator('.ro-handle');
+const target = page.locator('.ro-item').first();
+const hb = await handle.boundingBox();
+const tb = await target.boundingBox();
+await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+await page.mouse.down();
+await page.mouse.move(hb.x + hb.width / 2, tb.y + 4, { steps: 8 });
+await page.mouse.up();
+check((await page.locator('.ro-item .ro-name').first().textContent()).startsWith('Budget tracker'), 'drag moves a project in the list');
+await page.locator('button[value="save"]').click();
+await settle();
+const pr = await grid(4);
+check(pr[1][1] === 'Budget tracker' && pr[1][0] === 1 && pr[2][1] === 'Run a half marathon' && pr[2][0] === 2, 'order is saved to Project Priority as 1, 2, 3');
+check(pr[1][2] === 'Nice to have', 'notes move with their project');
+check(pr.some((r) => r[1] === 'Portfolio website'), 'unlisted projects are added to the ranking');
+check((await page.locator('.proj-name').first().textContent()) === 'Budget tracker', 'projects tab follows the new order');
+
+await page.locator('.proj-head', { hasText: 'Robot arm controller' }).click();
 await page.waitForSelector('h2:has-text("Robot arm controller")');
 await shot('04-project');
 check(await page.locator('.section-head', { hasText: '[2] Hardware' }).count() === 1, 'steps grouped by phase');
@@ -144,6 +183,7 @@ await page.locator('button[value="save"]').click();
 await settle();
 check((await grid(0)).filter((r) => r[1] === 'Robot arm').length >= 5 && !(await grid(0)).some((r) => r[1] === 'Robot arm controller'), 'rename updates every step');
 check(decodeURIComponent(page.url()).includes('Robot arm') && await page.locator('h2:has-text("Robot arm")').count() === 1, 'page follows the rename');
+check((await grid(4)).some((r) => r[1] === 'Robot arm') && !(await grid(4)).some((r) => r[1] === 'Robot arm controller'), 'rename keeps its place in Project Priority');
 
 // New project
 await page.locator('#fab').click();
@@ -167,7 +207,7 @@ check(!(await grid(0)).some((r) => r[4] === 'Pick a sensor'), 'delete removes th
 await page.goto(base + '?demo=1#/goals');
 await settle();
 await shot('05-goals');
-check(await page.locator('.card', { hasText: 'Run a half marathon' }).count() === 1, 'goals view lists goals');
+check(await page.locator('.proj-head', { hasText: 'Run a half marathon' }).count() === 1, 'goals view lists goals');
 
 // Add dialog screenshot
 await page.goto(base + '?demo=1#/tasks');

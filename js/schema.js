@@ -39,6 +39,32 @@ export const TABS = {
   },
 };
 
+// Project Priority: one shared ranking of projects and goals, read by the app
+// and by Claude. Row order is the ranking; Priority holds 1, 2, 3, ...
+// Optional: without it, projects show in sheet order.
+export const PRIORITY = {
+  title: 'Project Priority',
+  fields: {
+    rank: { header: 'Priority', type: 'number', required: true },
+    name: { header: 'Project or goal', type: 'text', required: true },
+    notes: { header: 'Notes', type: 'text' },
+  },
+};
+
+// Planner Log rows are sorted into categories by their Source.
+export const CATEGORIES = ['personal', 'homework', 'email', 'calling'];
+export const CATEGORY_LABEL = { personal: 'Personal', homework: 'Homework', email: 'Email', calling: 'Calling' };
+// The Source a task added under each category gets.
+export const CATEGORY_SOURCE = { personal: 'Task', homework: 'Canvas', email: 'Email check', calling: 'Calling' };
+
+export function categoryOf(source) {
+  const s = String(source || '').trim().toLowerCase();
+  if (s === 'canvas' || s === 'homework') return 'homework';
+  if (s.startsWith('email')) return 'email';
+  if (s === 'calling') return 'calling';
+  return 'personal';
+}
+
 export const DEVICES = ['', 'Computer', 'Desktop'];
 export const ARCHIVED_ON = 'Archived on';
 
@@ -73,7 +99,10 @@ export function serialToDate(serial) {
 
 // Returns { fieldKey: columnIndex } for one tab, plus the list of missing required headers.
 export function mapColumns(tabKey, headerRow) {
-  const fields = TABS[tabKey].fields;
+  return mapFields(TABS[tabKey].fields, headerRow);
+}
+
+export function mapFields(fields, headerRow) {
   const cols = {};
   const missing = [];
   const normalized = (headerRow || []).map((h) => String(h ?? '').trim().toLowerCase());
@@ -168,4 +197,13 @@ export function deviceAllowed(device, mode) {
     case 'desktop': return d === 'computer' || d === 'desktop';
     default: return true;
   }
+}
+
+// A raw value read with UNFORMATTED_VALUE, written back unchanged (used when
+// moving whole rows). Empty cells clear the target.
+export function rawCell(v) {
+  if (v === null || v === undefined || v === '') return {};
+  if (typeof v === 'boolean') return { userEnteredValue: { boolValue: v } };
+  if (typeof v === 'number') return { userEnteredValue: { numberValue: v } };
+  return { userEnteredValue: { stringValue: String(v) } };
 }

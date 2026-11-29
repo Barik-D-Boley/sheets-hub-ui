@@ -15,8 +15,9 @@ Claude can already read and edit Google Sheets through its Sheets connector, so 
 
 ## What it does
 
-- **Tasks** (Planner Log tab): one-off tasks sorted by due date, with overdue ones highlighted.
-- **Projects** and **Goals** (Projects tab, split by `Type`): steps grouped by phase, with flags and progress.
+- **Tasks** (Planner Log tab): one-off tasks by due date, with category chips (Personal, Homework, Email, Calling) and a color for each category.
+- **Projects** and **Goals** (Projects tab, split by `Type`): one checklist with every open step under its project, phases indented, in the order you set.
+- **Reorder**: drag projects and goals into the order you want to finish them. It's saved to the Project Priority tab, so Claude plans from the same list.
 - **Done**: everything finished in the last 7 days, so you can undo.
 - **Device filter**: Phone / Laptop / Desktop / All. Each device remembers its own setting.
 - **Add, edit, delete** tasks, steps, projects and goals.

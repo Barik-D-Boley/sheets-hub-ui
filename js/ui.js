@@ -1,5 +1,5 @@
 // Rendering and event handling.
-import { todaySerial, serialToDate, serialToISO, isoToSerial, deviceAllowed } from './schema.js';
+import { todaySerial, serialToDate, serialToISO, isoToSerial, deviceAllowed, categoryOf, CATEGORIES, CATEGORY_LABEL, CATEGORY_SOURCE } from './schema.js';
 import { RECENT_DONE_DAYS } from './config.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -15,6 +15,8 @@ const ICON = {
   sheet: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/></svg>',
   swap: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>',
   out: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>',
+  grip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg>',
+  sort: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/></svg>',
   help: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg>',
 };
 
@@ -23,6 +25,7 @@ export function esc(s) {
 }
 
 const DEVICE_KEY = 'hub.device';
+const TASK_CAT_KEY = 'hub.taskCat';
 const MODES = ['phone', 'laptop', 'desktop', 'all'];
 const MODE_LABEL = { phone: 'Phone', laptop: 'Laptop', desktop: 'Desktop', all: 'All' };
 
@@ -96,6 +99,10 @@ export class UI {
     this.mode = (() => {
       try { const m = localStorage.getItem(DEVICE_KEY); if (MODES.includes(m)) return m; } catch { /* ignore */ }
       return defaultMode();
+    })();
+    this.taskCat = (() => {
+      try { const c = localStorage.getItem(TASK_CAT_KEY); if (CATEGORIES.includes(c)) return c; } catch { /* ignore */ }
+      return 'all';
     })();
     this.view = $('#view');
     this.dialog = $('#dialog');
@@ -234,7 +241,7 @@ export class UI {
 
   // ---- Row markup
 
-  rowHtml(item, { context = '', showPhase = false } = {}) {
+  rowHtml(item, { context = '', showPhase = false, indent = false } = {}) {
     const today = todaySerial();
     const chips = [];
     let title;
@@ -245,7 +252,10 @@ export class UI {
         const d = dueLabel(item.due, today);
         chips.push(`<span class="chip ${d.cls}">${esc(d.text)}</span>`);
       }
-      if (item.source && item.source !== 'Task') chips.push(`<span class="chip">${esc(item.source)}</span>`);
+      const cat = categoryOf(item.source);
+      // Email keeps its exact Source (draft, follow-up, check); the rest show the category.
+      const label = cat === 'email' && item.source ? item.source : CATEGORY_LABEL[cat];
+      chips.unshift(`<span class="chip cat cat-${cat}">${esc(label)}</span>`);
       if (item.skip) chips.push('<span class="chip">Skipped</span>');
       sub = item.notes;
     } else {
@@ -260,7 +270,11 @@ export class UI {
     else if (dev === 'desktop') chips.push(`<span class="chip">${ICON.desktop}Desktop</span>`);
     const checked = item.finished;
     const label = checked ? `Mark not done: ${title}` : `Mark done: ${title}`;
-    return `<li class="row${checked ? ' is-done' : ''}" data-row="${esc(item.id)}">
+    const cls = ['row'];
+    if (checked) cls.push('is-done');
+    if (item.kind === 'tasks') cls.push(`cat-${categoryOf(item.source)}`);
+    if (indent) cls.push('is-indented');
+    return `<li class="${cls.join(' ')}" data-row="${esc(item.id)}">
       <button class="check" type="button" role="checkbox" aria-checked="${checked}" aria-label="${esc(label)}" data-action="toggle" data-kind="${item.kind}" data-id="${esc(item.id)}"><span class="box">${ICON.check}</span></button>
       <button class="row-main" type="button" data-action="edit" data-kind="${item.kind}" data-id="${esc(item.id)}">
         <span class="row-title">${esc(title)}</span>
@@ -288,66 +302,145 @@ export class UI {
   renderTasks() {
     const today = todaySerial();
     const open = this.store.items.tasks.filter((t) => !t.finished);
-    const shown = open.filter((t) => this.visible(t));
+    const inCat = this.taskCat === 'all' ? open : open.filter((t) => categoryOf(t.source) === this.taskCat);
+    const shown = inCat.filter((t) => this.visible(t));
     const byDue = (a, b) => a.due - b.due || a.index - b.index;
     const overdue = shown.filter((t) => t.due !== null && t.due < today).sort(byDue);
     const dueToday = shown.filter((t) => t.due === today);
     const upcoming = shown.filter((t) => t.due !== null && t.due > today).sort(byDue);
     const noDate = shown.filter((t) => t.due === null);
+    const chips = ['all', ...CATEGORIES].map((c) => {
+      const n = (c === 'all' ? open : open.filter((t) => categoryOf(t.source) === c)).filter((t) => this.visible(t)).length;
+      return `<button type="button" class="cat-chip${c === 'all' ? '' : ` cat-${c}`}" data-action="task-cat" data-cat="${c}" aria-pressed="${c === this.taskCat}">${esc(c === 'all' ? 'All' : CATEGORY_LABEL[c])}<span class="n">${n}</span></button>`;
+    }).join('');
+    let html = `<div class="cat-chips" role="group" aria-label="Category">${chips}</div>`;
     if (!shown.length) {
-      return `<div class="empty"><strong>All clear</strong>No open tasks${this.mode === 'all' ? '' : ' for this device'}.</div>${this.hiddenNote(open.length, 'task')}`;
+      const what = this.taskCat === 'all' ? 'open tasks' : `open ${CATEGORY_LABEL[this.taskCat].toLowerCase()} tasks`;
+      return `${html}<div class="empty"><strong>All clear</strong>No ${what}${this.mode === 'all' ? '' : ' for this device'}.</div>${this.hiddenNote(inCat.length, 'task')}`;
     }
-    return [
+    // No-date tasks sit right under Overdue so they don't sink to the bottom.
+    html += [
       this.section('Overdue', overdue, { cls: 'is-overdue' }),
+      this.section('No due date', noDate),
       this.section('Today', dueToday),
       this.section('Upcoming', upcoming),
-      this.section('No due date', noDate),
-      this.hiddenNote(open.length - shown.length, 'task'),
+      this.hiddenNote(inCat.length - shown.length, 'task'),
     ].join('');
+    return html;
   }
 
+  // Every project (or goal) in priority order, each with all its open steps:
+  // phases are labels and their steps are indented under them.
   renderGroups(type) {
-    const groups = groupsOf(this.store.items.projects, type);
     const label = type === 'Goal' ? 'goal' : 'project';
+    const ranking = this.store.ranking();
+    const rankOf = new Map(ranking.map((n, i) => [n, i + 1]));
+    const groups = groupsOf(this.store.items.projects, type)
+      .sort((a, b) => (rankOf.get(a.name) ?? Infinity) - (rankOf.get(b.name) ?? Infinity));
     if (!groups.length) {
       return `<div class="empty"><strong>No ${label}s yet</strong>Tap + to add one.</div>`;
     }
-    const active = [];
+    let html = `<div class="list-tools">
+      <span class="hint">${this.store.priority ? 'In priority order' : 'In sheet order'}</span>
+      <button class="btn btn-sm" type="button" data-action="reorder">${ICON.sort}Reorder</button>
+    </div>`;
     const finished = [];
     let hidden = 0;
     for (const g of groups) {
       const steps = g.steps.filter((s) => this.visible(s));
       if (!steps.length) { hidden++; continue; }
       const open = steps.filter((s) => !s.finished);
-      const card = { g, steps, open };
-      (open.length ? active : finished).push(card);
+      const rank = rankOf.get(g.name);
+      const head = `<a class="proj-head" href="${this.groupHref(type, g.name)}">
+          <span class="proj-rank" title="Priority">${esc(rank ?? '')}</span>
+          <span class="proj-name">${esc(g.name)}</span>
+          <span class="proj-count">${steps.length - open.length}/${steps.length}</span>
+          ${ICON.chevron}
+        </a>`;
+      if (!open.length) { finished.push(`<section class="proj is-finished">${head}</section>`); continue; }
+      let rows = '';
+      for (const [phase, items] of phasesOf(open)) {
+        if (phase) rows += `<li class="phase-label">${esc(phase)}</li>`;
+        rows += items.map((i) => this.rowHtml(i, { indent: !!phase })).join('');
+      }
+      html += `<section class="proj">${head}<ul class="list checklist">${rows}</ul></section>`;
     }
-    const cardHtml = ({ g, steps, open }) => {
-      const doneCount = steps.length - open.length;
-      const pct = Math.round((doneCount / steps.length) * 100);
-      const flags = [...new Set(open.map((s) => s.flag).filter(Boolean))];
-      return `<a class="card${open.length ? '' : ' is-finished'}" href="${this.groupHref(type, g.name)}">
-        <div class="card-top">
-          ${g.num !== null ? `<span class="card-num">${esc(g.num)}</span>` : ''}
-          <span class="card-name">${esc(g.name)}</span>
-        </div>
-        <div class="card-meta">
-          <span>${open.length ? `${open.length} open` : 'All done'} · ${doneCount} done</span>
-          ${flags.map((f) => `<span class="chip ${HOT_FLAGS.has(f.toUpperCase()) ? 'is-hot' : 'is-flag'}">${esc(f)}</span>`).join('')}
-        </div>
-        <div class="progress" aria-hidden="true"><span style="width:${pct}%"></span></div>
-      </a>`;
-    };
-    let html = '';
-    if (active.length) html += `<div class="cards">${active.map(cardHtml).join('')}</div>`;
-    else html += `<div class="empty"><strong>Nothing open</strong>Every ${label} here is finished${this.mode === 'all' ? '' : ' for this device'}.</div>`;
     if (finished.length) {
-      html += `<details class="finished" data-key="fin-${type}"><summary>${ICON.chevron}Finished ${label}s (${finished.length})</summary><div class="cards">${finished.map(cardHtml).join('')}</div></details>`;
+      html += `<details class="finished" data-key="fin-${type}"><summary>${ICON.chevron}Finished ${label}s (${finished.length})</summary>${finished.join('')}</details>`;
     }
     if (hidden && this.mode !== 'all') {
       html += `<p class="note">${hidden} ${label}${hidden === 1 ? ' has' : 's have'} nothing for the ${MODE_LABEL[this.mode]} filter.</p>`;
     }
     return html;
+  }
+
+  // ---- Reorder (drag handles; arrow keys on a focused handle)
+
+  openReorder() {
+    const ranking = this.store.ranking();
+    const typeOf = new Map(this.store.items.projects.map((i) => [i.name, i.type]));
+    const rows = ranking.map((n) => `<li class="ro-item" data-name="${esc(n)}">
+        <span class="ro-rank"></span>
+        <span class="ro-name">${esc(n)}${typeOf.get(n) === 'Goal' ? ' <span class="chip">Goal</span>' : ''}</span>
+        <button type="button" class="ro-handle" aria-label="Move ${esc(n)} (drag, or use the arrow keys)">${ICON.grip}</button>
+      </li>`).join('');
+    this.showDialog(`<form method="dialog" novalidate>
+      <div class="dialog-head"><h2 id="dialog-title">Reorder projects and goals</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="dialog-body">
+        <p class="hint">Drag by the handle. Top is what you want to finish first. Saved to the Project Priority tab, so Claude uses the same order.</p>
+        <ol class="ro-list">${rows}</ol>
+      </div>
+      <div class="dialog-foot"><span class="spacer"></span><button class="btn" value="cancel">Cancel</button><button class="btn btn-primary" value="save">Save order</button></div>
+    </form>`, async () => {
+      const names = [...this.dialog.querySelectorAll('.ro-item')].map((li) => li.dataset.name);
+      this.closeDialog();
+      if (names.join('\n') === ranking.join('\n')) return;
+      const ok = await this.store.reorder(names);
+      this.toast(ok ? 'Order saved' : 'Couldn\'t save the order.', { error: !ok });
+    });
+    const list = this.dialog.querySelector('.ro-list');
+    const body = this.dialog.querySelector('.dialog-body');
+    const renumber = () => list.querySelectorAll('.ro-rank').forEach((el, i) => { el.textContent = i + 1; });
+    renumber();
+    let drag = null;
+    list.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('.ro-handle');
+      if (!handle) return;
+      e.preventDefault();
+      const li = handle.closest('.ro-item');
+      drag = { li, id: e.pointerId };
+      handle.setPointerCapture(e.pointerId);
+      li.classList.add('is-dragging');
+    });
+    list.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const y = e.clientY;
+      // Scroll the sheet when dragging near its edges.
+      const box = body.getBoundingClientRect();
+      if (y < box.top + 40) body.scrollTop -= 12;
+      else if (y > box.bottom - 40) body.scrollTop += 12;
+      const others = [...list.querySelectorAll('.ro-item:not(.is-dragging)')];
+      const before = others.find((el) => { const r = el.getBoundingClientRect(); return y < r.top + r.height / 2; });
+      if (before) { if (before !== drag.li.nextElementSibling) list.insertBefore(drag.li, before); } else if (drag.li !== list.lastElementChild) list.append(drag.li);
+      renumber();
+    });
+    const end = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag.li.classList.remove('is-dragging');
+      drag = null;
+    };
+    list.addEventListener('pointerup', end);
+    list.addEventListener('pointercancel', end);
+    list.addEventListener('keydown', (e) => {
+      const handle = e.target.closest('.ro-handle');
+      if (!handle || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      const li = handle.closest('.ro-item');
+      if (e.key === 'ArrowUp' && li.previousElementSibling) list.insertBefore(li, li.previousElementSibling);
+      else if (e.key === 'ArrowDown' && li.nextElementSibling) list.insertBefore(li.nextElementSibling, li);
+      handle.focus();
+      renumber();
+    });
   }
 
   renderGroup(type, name) {
@@ -423,6 +516,12 @@ export class UI {
     else if (action === 'edit') { const it = this.find(kind, id); if (it) this.openEdit(it); }
     else if (action === 'add-step') this.openAdd({ type: 'step', group: { type: el.dataset.type, name: el.dataset.name } });
     else if (action === 'rename') this.openRename(el.dataset.type, el.dataset.name);
+    else if (action === 'reorder') this.openReorder();
+    else if (action === 'task-cat') {
+      this.taskCat = el.dataset.cat;
+      try { localStorage.setItem(TASK_CAT_KEY, this.taskCat); } catch { /* ignore */ }
+      this.render();
+    }
   }
 
   toggle(button, item) {
@@ -484,12 +583,15 @@ export class UI {
     const today = todaySerial();
     if (type === 'task') {
       const t = item || {};
+      const sources = [...new Set([...Object.values(CATEGORY_SOURCE), ...this.store.items.tasks.map((i) => i.source).filter(Boolean)])];
+      const cat = this.taskCat === 'all' ? 'personal' : this.taskCat;
       return `
         <label class="field"><span>Task</span><textarea name="item" rows="2" required autofocus ${item ? 'data-soft-focus="1"' : ''}>${esc(t.item)}</textarea></label>
         <div class="field-row">
           <label class="field"><span>Due</span><input type="date" name="due" value="${esc(t.due != null ? serialToISO(t.due) : '')}"></label>
-          ${item ? `<label class="field"><span>Source</span><input name="source" value="${esc(t.source)}"></label>` : `<label class="field"><span>Quick pick</span><select name="quick"><option value="">—</option><option value="${today}">Today</option><option value="${today + 1}">Tomorrow</option><option value="${today + 7}">In a week</option></select></label>`}
+          ${item ? `<label class="field"><span>Source</span><input name="source" list="source-options" value="${esc(t.source)}" autocomplete="off"><datalist id="source-options">${sources.map((v) => `<option value="${esc(v)}">`).join('')}</datalist></label>` : `<label class="field"><span>Quick pick</span><select name="quick"><option value="">—</option><option value="${today}">Today</option><option value="${today + 1}">Tomorrow</option><option value="${today + 7}">In a week</option></select></label>`}
         </div>
+        ${item ? '' : `<label class="field"><span>Category</span><select name="source">${CATEGORIES.map((c) => `<option value="${esc(CATEGORY_SOURCE[c])}"${c === cat ? ' selected' : ''}>${esc(CATEGORY_LABEL[c])}</option>`).join('')}</select></label>`}
         <label class="field"><span>Notes</span><textarea name="notes" rows="2">${esc(t.notes)}</textarea></label>
         ${this.deviceSelect(t.device)}`;
     }
@@ -601,7 +703,7 @@ export class UI {
     if (type === 'task') {
       if (!this.required(fd, 'item')) return;
       this.closeDialog();
-      const ok = await this.store.addTask({ item: text('item'), due: isoToSerial(text('due')), notes: text('notes'), device: text('device') });
+      const ok = await this.store.addTask({ item: text('item'), source: text('source') || 'Task', due: isoToSerial(text('due')), notes: text('notes'), device: text('device') });
       this.toast(ok ? 'Task added' : 'Couldn\'t add the task.', { error: !ok });
       if (ok && this.route().view !== 'tasks') location.hash = '#/tasks';
     } else if (type === 'step') {
