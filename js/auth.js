@@ -1,18 +1,51 @@
 // Google sign-in with the Google Identity Services token client.
 // The access token lives about an hour; it's kept in localStorage until then.
+// A site without a server can't renew it in the background, so the app renews
+// it on the next tap once it's close to running out (see renew()).
 import { GOOGLE_CLIENT_ID, SCOPES } from './config.js';
 
 const TOKEN_KEY = 'hub.token';
 let tokenClient = null;
 let gisLoading = null;
 let pending = null;
+let renewing = null;
 
-function readToken() {
+// Renew when less than this much time is left.
+const RENEW_WITHIN_MS = 10 * 60 * 1000;
+
+function storedToken() {
   try {
     const t = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null');
-    if (t && t.access_token && t.expires_at > Date.now() + 60 * 1000) return t;
+    if (t && t.access_token) return t;
   } catch { /* ignore */ }
   return null;
+}
+
+function readToken() {
+  const t = storedToken();
+  return t && t.expires_at > Date.now() + 60 * 1000 ? t : null;
+}
+
+// True when the token is missing, expired, or about to expire.
+export function needsRenewal() {
+  const t = storedToken();
+  return !t || t.expires_at < Date.now() + RENEW_WITHIN_MS;
+}
+
+export function isReady() {
+  return !!tokenClient;
+}
+
+// The renewal in progress, if any. Requests wait on it instead of failing.
+export function pendingRenewal() {
+  return renewing;
+}
+
+// Must be called from a tap or click. With an existing Google session and
+// consent, Google's window closes by itself without asking anything.
+export function renew() {
+  if (!renewing) renewing = signIn().finally(() => { renewing = null; });
+  return renewing;
 }
 
 export function getToken() {
@@ -65,10 +98,13 @@ export async function prepare() {
 // Must be called from a tap or click.
 export function signIn({ firstTime = false } = {}) {
   if (!tokenClient) return Promise.reject(new Error('Sign-in is still loading. Try again in a moment.'));
-  return new Promise((resolve, reject) => {
-    pending = { resolve, reject };
-    tokenClient.requestAccessToken({ prompt: firstTime ? 'consent' : '' });
-  });
+  if (pending) return pending.promise; // one Google window at a time
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  pending = { resolve, reject, promise };
+  tokenClient.requestAccessToken({ prompt: firstTime ? 'consent' : '' });
+  return promise;
 }
 
 export function signOut() {

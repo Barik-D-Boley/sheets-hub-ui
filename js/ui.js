@@ -140,7 +140,7 @@ export class UI {
       const due = q && this.dialog.querySelector('[name="due"]');
       if (due) due.value = q.dataset.due ? serialToISO(Number(q.dataset.due)) : '';
     });
-    this.dialog.addEventListener('close', () => { this.dialog.innerHTML = ''; });
+    this.dialog.addEventListener('close', () => { this.dialog.innerHTML = ''; this.unlockScroll(); });
     setInterval(() => this.renderSync(), 30000);
   }
 
@@ -464,7 +464,7 @@ export class UI {
     const done = steps.filter((s) => s.finished);
     let html = `<div class="detail-head">${back}
       <div class="detail-title">
-        <h2>${num !== undefined ? `${esc(num)} · ` : ''}${esc(name)}</h2>
+        <h2>${esc(name)}</h2>
         <p>${type} · ${open.length} open · ${done.length} done</p>
       </div>
     </div>
@@ -564,10 +564,26 @@ export class UI {
       onSubmit?.(new FormData(form), e.submitter?.value);
     });
     this.dialog.querySelector('[data-close]')?.addEventListener('click', () => this.closeDialog());
-    if (!this.dialog.open) this.dialog.showModal();
+    if (!this.dialog.open) { this.lockScroll(); this.dialog.showModal(); }
     const first = this.dialog.querySelector('[autofocus]');
     // Avoid popping the keyboard over the sheet on phones when editing.
     if (first && !(window.matchMedia?.('(pointer: coarse)').matches && first.dataset.softFocus)) first.focus();
+  }
+
+  // Pin the page while a sheet is open, so it doesn't scroll behind it and
+  // comes back exactly where it was.
+  lockScroll() {
+    if (this.lockedAt !== undefined) return;
+    this.lockedAt = window.scrollY;
+    Object.assign(document.body.style, { position: 'fixed', top: `-${this.lockedAt}px`, left: '0', right: '0' });
+  }
+
+  unlockScroll() {
+    if (this.lockedAt === undefined) return;
+    const y = this.lockedAt;
+    this.lockedAt = undefined;
+    Object.assign(document.body.style, { position: '', top: '', left: '', right: '' });
+    window.scrollTo(0, y);
   }
 
   closeDialog() {
@@ -614,7 +630,7 @@ export class UI {
     if (type === 'step') {
       const s = item || {};
       const current = item ? { type: item.type, name: item.name } : group || (groups[0] && { type: groups[0].type, name: groups[0].name });
-      const opt = (g) => `<option value="${esc(g.type)}|${esc(g.name)}"${current && g.type === current.type && g.name === current.name ? ' selected' : ''}>${esc(g.num !== null ? `${g.num} · ` : '')}${esc(g.name)}</option>`;
+      const opt = (g) => `<option value="${esc(g.type)}|${esc(g.name)}"${current && g.type === current.type && g.name === current.name ? ' selected' : ''}>${esc(g.name)}</option>`;
       const projects = groups.filter((g) => g.type === 'Project');
       const goals = groups.filter((g) => g.type === 'Goal');
       const flags = [...new Set(this.store.items.projects.map((i) => i.flag).filter(Boolean))];
@@ -625,7 +641,8 @@ export class UI {
             ${goals.length ? `<optgroup label="Goals">${goals.map(opt).join('')}</optgroup>` : ''}
           </select></label>
         <label class="field"><span>Step</span><textarea name="task" rows="2" required autofocus ${item ? 'data-soft-focus="1"' : ''}>${esc(s.task)}</textarea></label>
-        <label class="field"><span>Phase</span><input name="phase" list="phase-options" value="${esc(s.phase)}" placeholder="Optional" autocomplete="off"><datalist id="phase-options"></datalist></label>
+        <label class="field"><span>Phase</span><select name="phase" data-phase-select data-current="${esc(s.phase)}"></select></label>
+        <label class="field" data-new-phase hidden><span>New phase name</span><input name="phaseNew" autocomplete="off" placeholder="For example: Testing"></label>
         <label class="field"><span>Details</span><textarea name="details" rows="2" placeholder="Commands, links or longer instructions">${esc(s.details)}</textarea></label>
         <div class="field-row">
           <label class="field"><span>Flag</span><input name="flag" list="flag-options" value="${esc(s.flag)}" placeholder="Optional" autocomplete="off"><datalist id="flag-options">${flags.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
@@ -644,14 +661,33 @@ export class UI {
       ${type === 'project' ? '<p class="hint">It gets the next project number automatically.</p>' : ''}`;
   }
 
+  // The phase dropdown lists the chosen project's phases (sheet order), plus
+  // "No phase" and "New phase…", which shows a text box for the name.
   updatePhaseOptions() {
     const sel = this.dialog.querySelector('[data-phase-source]');
-    const list = this.dialog.querySelector('#phase-options');
-    if (!sel || !list) return;
+    const phaseSel = this.dialog.querySelector('[data-phase-select]');
+    if (!sel || !phaseSel) return;
     const [type, ...rest] = sel.value.split('|');
     const name = rest.join('|');
     const phases = [...new Set(this.store.items.projects.filter((i) => i.type === type && i.name === name).map((i) => i.phase).filter(Boolean))];
-    list.innerHTML = phases.map((p) => `<option value="${esc(p)}">`).join('');
+    // Keep the current choice when it still exists (or is the step's own phase).
+    const keep = phaseSel.value && phaseSel.value !== '__new' ? phaseSel.value : phaseSel.dataset.current || '';
+    if (keep && !phases.includes(keep)) phases.push(keep);
+    phaseSel.innerHTML = `<option value="">No phase</option>${phases.map((p) => `<option value="${esc(p)}">${esc(phaseLabel(p))}</option>`).join('')}<option value="__new">New phase…</option>`;
+    phaseSel.value = keep;
+    if (!phaseSel.dataset.wired) {
+      phaseSel.dataset.wired = '1';
+      phaseSel.addEventListener('change', () => {
+        const box = this.dialog.querySelector('[data-new-phase]');
+        box.hidden = phaseSel.value !== '__new';
+        if (!box.hidden) box.querySelector('input').focus();
+      });
+    }
+  }
+
+  phaseValue(fd) {
+    const v = String(fd.get('phase') || '').trim();
+    return v === '__new' ? String(fd.get('phaseNew') || '').trim() : v;
   }
 
   defaultAddType() {
@@ -724,7 +760,7 @@ export class UI {
       const name = rest.join('|');
       const num = this.store.items.projects.find((i) => i.type === gType && i.name === name && typeof i.num === 'number')?.num ?? '';
       this.closeDialog();
-      const ok = await this.store.addStep({ name, type: gType, num, phase: text('phase'), task: text('task'), details: text('details'), flag: text('flag'), device: text('device') });
+      const ok = await this.store.addStep({ name, type: gType, num, phase: this.phaseValue(fd), task: text('task'), details: text('details'), flag: text('flag'), device: text('device') });
       this.toast(ok ? 'Step added' : 'Couldn\'t add the step.', { error: !ok });
     } else {
       if (!this.required(fd, 'name', 'task')) return;
@@ -784,7 +820,7 @@ export class UI {
         changes.num = this.store.items.projects.find((i) => i.type === gType && i.name === name && typeof i.num === 'number')?.num ?? '';
       }
       set('task', text('task'));
-      set('phase', text('phase'));
+      set('phase', this.phaseValue(fd));
       set('details', text('details'));
       set('flag', text('flag'));
       set('device', text('device'));

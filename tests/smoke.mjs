@@ -170,13 +170,16 @@ check((await page.locator('.proj-name').first().textContent()) === 'Budget track
 
 await page.locator('.proj-head', { hasText: 'Robot arm controller' }).click();
 await page.waitForSelector('h2:has-text("Robot arm controller")');
+check((await page.locator('.detail-title h2').textContent()).trim() === 'Robot arm controller', 'project title has no # number');
 await shot('04-project');
 check(await page.locator('.section-head', { hasText: 'Hardware' }).count() === 1 && await page.locator('.section-head', { hasText: '[2]' }).count() === 0, 'steps grouped by phase, without [n]');
 
 // Add a step from the project page
 await page.locator('[data-action="add-step"]').click();
 await page.fill('textarea[name="task"]', 'Print the gripper');
-await page.fill('input[name="phase"]', '[2] Hardware');
+const phaseOpts = await page.locator('select[name="phase"] option').allTextContents();
+check(phaseOpts.join('|') === 'No phase|Planning|Hardware|Firmware|New phase…', 'phase dropdown lists the project\'s phases');
+await page.selectOption('select[name="phase"]', '[2] Hardware');
 await page.selectOption('select[name="device"]', 'Desktop');
 await page.locator('button[value="save"]').click();
 await settle();
@@ -185,6 +188,22 @@ const iNew = pg.findIndex((r) => r[4] === 'Print the gripper');
 const iLastOpen = pg.findIndex((r) => r[4] === 'Write the inverse kinematics function');
 check(iNew === iLastOpen + 1, 'new step goes right after the project\'s last open step');
 check(pg[iNew][0] === 1 && pg[iNew][2] === 'Project' && pg[iNew][8] === 'Desktop', 'new step copies number, type and device');
+check(pg[iNew][3] === '[2] Hardware', 'picked phase is saved as written in the sheet');
+
+// New phase from the dropdown
+await page.locator('[data-action="add-step"]').click();
+await page.fill('textarea[name="task"]', 'Calibrate the servos');
+check(await page.locator('[data-new-phase]').isHidden(), 'new phase box starts hidden');
+await page.selectOption('select[name="phase"]', '__new');
+await page.fill('input[name="phaseNew"]', '[4] Testing');
+await page.locator('button[value="save"]').click();
+await settle();
+check((await grid(0)).some((r) => r[4] === 'Calibrate the servos' && r[3] === '[4] Testing'), 'new phase is saved');
+
+// Editing keeps the step's phase selected
+await page.locator('.row-main', { hasText: 'Calibrate the servos' }).click();
+check((await page.inputValue('select[name="phase"]')) === '[4] Testing', 'edit form shows the step\'s phase');
+await page.locator('button[value="cancel"]').click();
 
 // Edit a step
 await page.locator('.row-main', { hasText: 'Order the servo motors' }).click();
@@ -225,6 +244,18 @@ page.once('dialog', (d) => d.accept());
 await page.locator('button[value="delete"]').click();
 await settle();
 check(!(await grid(0)).some((r) => r[4] === 'Pick a sensor'), 'delete removes the row');
+
+// The page stays where it was behind the add sheet
+await page.goto(base + '?demo=1#/tasks');
+await settle();
+await page.evaluate(() => window.scrollTo(0, 200));
+const before = await page.evaluate(() => window.scrollY);
+await page.locator('#fab').click();
+await page.mouse.wheel(0, 400);
+await page.locator('button[value="cancel"]').click();
+await page.waitForTimeout(100); // the dialog's close event fires just after the tap
+const after = await page.evaluate(() => window.scrollY);
+check(before > 0 && after === before, 'closing the add sheet returns to the same spot');
 
 // Goals view
 await page.goto(base + '?demo=1#/goals');
