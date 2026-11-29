@@ -27,9 +27,9 @@ Each feature lists what "done" means. Build order is at the bottom.
 ## 4. Projects and Goals views
 
 - Projects (Type `Project`) and Goals (Type `Goal`) are each one long checklist: every project in priority order, with all its open steps under its name. Nothing needs to be opened to see a step.
-- Inside a project, each phase is a label and its steps are indented under it; steps without a phase sit at the top level. Order is the sheet's.
-- Each project heading shows its place in the ranking and done/total steps. Tapping it opens the project page: steps by phase, "Add step", "Rename" and "Show finished".
-- **Reorder** opens a list of every project and goal (one shared ranking, goals labeled) with drag handles. Arrow keys move a focused handle. Saving writes the order to Project Priority, so Claude sees it too (see [SHEET.md](SHEET.md#project-priority)).
+- Inside a project, each phase is a label and its steps are indented under it; steps without a phase sit at the top level. Order is the sheet's. Phase labels drop a leading `[n]`.
+- Each project heading shows its rank and done/total steps. Projects and goals are ranked separately, and only those with open steps get a number. Tapping a heading opens the project page: steps by phase, "Add step", "Rename" and "Show finished".
+- **Reorder** (on Projects, or on Goals) opens that tab's active projects or goals with drag handles. Arrow keys move a focused handle. Saving writes the order to Project Priority, so Claude sees it too (see [SHEET.md](SHEET.md#project-priority)).
 - Projects with no open steps (after filtering) go in a collapsed "Finished" section at the bottom.
 - Flags show as labels. `IMPORTANT` and `CRITICAL` stand out.
 
@@ -42,14 +42,14 @@ Each feature lists what "done" means. Build order is at the bottom.
 
 ## 6. Device filter
 
-- Phone / Laptop / Desktop / All, as described in [SHEET.md](SHEET.md).
+- All / Phone / Laptop / Desktop, as described in [SHEET.md](SHEET.md).
 - Each device remembers its own choice. The first-time default is Phone on phones and All elsewhere.
 - The filter applies to every view, including counts and progress.
 
 ## 7. Add
 
 - A "+" button opens a form with a choice of: Task, Step, Project (new), Goal (new).
-- Task: item (required), due date, category, notes, device. Saved to Planner Log with the category's `Source` (`Task`, `Canvas`, `Email check` or `Calling`) and `Date Added` = today. The category starts on the chip picked in the Tasks view. Editing shows `Source` as text, so any value works.
+- Task: item (required), due date (with Today, Tomorrow, Next week and No date buttons; No date clears it), category, notes, device. Saved to Planner Log with the category's `Source` (`Task`, `Canvas`, `Email check` or `Calling`) and `Date Added` = today. The category starts on the chip picked in the Tasks view. Editing shows `Source` as text, so any value works.
 - Step: project or goal (picked from a list), phase (suggestions from that project's phases), step (required), details, flag, device. Saved right after that project's last open step.
 - New project or goal: name (required), first step (required), phase, details, device. A new project gets the next `#`.
 - New rows get an `ID`, and checkboxes and dropdowns work in the sheet.

@@ -361,14 +361,23 @@ details.finished[open] summary svg { transform: rotate(90deg); }
 .type-switch button[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 
 .field { display: grid; gap: 5px; }
-.field > span { font-size: .82rem; font-weight: 650; color: var(--text-2); }
+.field > span, .field > label { font-size: .82rem; font-weight: 650; color: var(--text-2); }
+/* iOS gives date inputs an intrinsic width; keep it inside the sheet. */
+.field input[type="date"] { min-width: 0; max-width: 100%; display: block; -webkit-appearance: none; appearance: none; text-align: left; }
+.due-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.due-quick button {
+  min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2);
+  font-size: .88rem; font-weight: 600; color: var(--text);
+}
+.due-quick button[data-due=""] { color: var(--danger); }
+.due-quick button:active { background: var(--line); }
 .field input, .field select, .field textarea {
   width: 100%; border: 1px solid var(--line); background: var(--bg); border-radius: 10px;
   padding: 11px 12px; min-height: 46px; font-size: 16px;
 }
 .field textarea { resize: vertical; min-height: 46px; }
 .field input:focus, .field select:focus, .field textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
-.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .hint { font-size: .8rem; color: var(--text-3); margin: 0; }
 .menu-list { display: grid; gap: 4px; padding-bottom: 6px; }
 .menu-list a, .menu-list button {

@@ -11,7 +11,7 @@ Goals and projects share this tab. Each row is one step.
 | `#` | number or blank | Project number. Goals leave it blank. A new project gets the highest number plus one. |
 | `Project or goal` | text | The name. All steps with the same name belong together. |
 | `Type` | `Project` or `Goal` | |
-| `Phase` | text or blank | Steps are grouped by phase, in the order phases first appear in the sheet. |
+| `Phase` | text or blank | Steps are grouped by phase, in the order phases first appear in the sheet. A leading `[n]` (like `[2] Hardware`) is hidden in the app. |
 | `Task` | text | The step itself. |
 | `Flag` | text or blank | For example `IMPORTANT`, `CRITICAL`, `MOBILE`. Shown as a label. |
 | `Done` | checkbox | |
@@ -39,17 +39,18 @@ One-off tasks: homework, emails, errands.
 
 ## Project Priority
 
-One ranking of all projects and goals, shared by the app and Claude. Optional: without this tab the app shows projects in sheet order and can't save a new order.
+Two rankings, shared by the app and Claude: one for active projects and one for active goals. Optional: without this tab the app shows projects in sheet order and can't save a new order.
 
 | Column | Values | Notes |
 |---|---|---|
-| `Priority` | number | 1 is what to finish first. The app writes 1, 2, 3, … in row order when you reorder. |
+| `Priority` | number or blank | 1 is what to finish first. Projects are numbered 1, 2, 3, … and goals separately 1, 2, 3, …. Blank means not ranked. |
 | `Project or goal` | text | Matches `Project or goal` in Projects. |
 | `Notes` | text or blank | Stays with its project when rows move. |
+| `Type` | `Project` or `Goal` | Optional. Written by the app so the two rankings are easy to tell apart. |
 
-- The app sorts by `Priority`, then by row, so ties (like several rows at `1`) keep their row order.
-- Reordering rewrites the tab's rows in the new order, moving every column together. Rows the app doesn't know about (for example, one Claude just added) are kept after the others.
-- Projects and goals that aren't listed show after the listed ones; the first reorder adds them to the tab.
+- Only projects and goals with at least one open step are ranked. Finished ones keep their row (and notes) with `Priority` left blank.
+- Saving an order rewrites the tab as: ranked projects, then ranked goals, then every other row. Whole rows move, so notes stay with their project, and nothing is removed.
+- The app sorts by `Priority`, then by row. Active projects that aren't ranked show after the ranked ones; the next save adds them.
 - Renaming a project in the app renames it here too.
 
 ## Categories

@@ -39,15 +39,16 @@ export const TABS = {
   },
 };
 
-// Project Priority: one shared ranking of projects and goals, read by the app
-// and by Claude. Row order is the ranking; Priority holds 1, 2, 3, ...
-// Optional: without it, projects show in sheet order.
+// Project Priority: the ranking of active projects and of active goals, read by
+// the app and by Claude. Projects are numbered 1, 2, 3, ... and goals separately
+// 1, 2, 3, ...; Type says which. Optional: without it, projects show in sheet order.
 export const PRIORITY = {
   title: 'Project Priority',
   fields: {
     rank: { header: 'Priority', type: 'number', required: true },
     name: { header: 'Project or goal', type: 'text', required: true },
     notes: { header: 'Notes', type: 'text' },
+    type: { header: 'Type', type: 'text' },
   },
 };
 
@@ -206,4 +207,9 @@ export function rawCell(v) {
   if (typeof v === 'boolean') return { userEnteredValue: { boolValue: v } };
   if (typeof v === 'number') return { userEnteredValue: { numberValue: v } };
   return { userEnteredValue: { stringValue: String(v) } };
+}
+
+// "[2] Hardware" -> "Hardware". Only for display; the sheet keeps the number.
+export function phaseLabel(phase) {
+  return String(phase || '').replace(/^\s*\[\d+\]\s*/, '');
 }

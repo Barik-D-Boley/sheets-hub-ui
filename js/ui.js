@@ -1,5 +1,5 @@
 // Rendering and event handling.
-import { todaySerial, serialToDate, serialToISO, isoToSerial, deviceAllowed, categoryOf, CATEGORIES, CATEGORY_LABEL, CATEGORY_SOURCE } from './schema.js';
+import { todaySerial, serialToDate, serialToISO, isoToSerial, deviceAllowed, categoryOf, phaseLabel, CATEGORIES, CATEGORY_LABEL, CATEGORY_SOURCE } from './schema.js';
 import { RECENT_DONE_DAYS } from './config.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -133,7 +133,13 @@ export class UI {
       if (d.open) this.openDetails.add(d.dataset.key); else this.openDetails.delete(d.dataset.key);
     }, true);
     $('#banner').addEventListener('click', (e) => this.onBannerClick(e));
-    this.dialog.addEventListener('click', (e) => { if (e.target === this.dialog) this.closeDialog(); });
+    this.dialog.addEventListener('click', (e) => {
+      if (e.target === this.dialog) { this.closeDialog(); return; }
+      // Quick due dates, including "No date" to clear it.
+      const q = e.target.closest('[data-due]');
+      const due = q && this.dialog.querySelector('[name="due"]');
+      if (due) due.value = q.dataset.due ? serialToISO(Number(q.dataset.due)) : '';
+    });
     this.dialog.addEventListener('close', () => { this.dialog.innerHTML = ''; });
     setInterval(() => this.renderSync(), 30000);
   }
@@ -261,7 +267,7 @@ export class UI {
     } else {
       title = item.task;
       if (item.flag) chips.push(`<span class="chip ${HOT_FLAGS.has(item.flag.toUpperCase()) ? 'is-hot' : 'is-flag'}">${esc(item.flag)}</span>`);
-      if (showPhase && item.phase) chips.push(`<span class="chip">${esc(item.phase)}</span>`);
+      if (showPhase && item.phase) chips.push(`<span class="chip">${esc(phaseLabel(item.phase))}</span>`);
       sub = item.details;
     }
     if (context) chips.unshift(`<span class="chip">${esc(context)}</span>`);
@@ -333,16 +339,18 @@ export class UI {
   // phases are labels and their steps are indented under them.
   renderGroups(type) {
     const label = type === 'Goal' ? 'goal' : 'project';
-    const ranking = this.store.ranking();
-    const rankOf = new Map(ranking.map((n, i) => [n, i + 1]));
-    const groups = groupsOf(this.store.items.projects, type)
-      .sort((a, b) => (rankOf.get(a.name) ?? Infinity) - (rankOf.get(b.name) ?? Infinity));
+    // Only projects with open steps are ranked; numbers count within this type.
+    const order = this.store.ranking(type);
+    const active = order.filter((n) => this.store.isActive(n, type));
+    const rankOf = new Map(active.map((n, i) => [n, i + 1]));
+    const pos = new Map(order.map((n, i) => [n, i]));
+    const groups = groupsOf(this.store.items.projects, type).sort((a, b) => pos.get(a.name) - pos.get(b.name));
     if (!groups.length) {
       return `<div class="empty"><strong>No ${label}s yet</strong>Tap + to add one.</div>`;
     }
     let html = `<div class="list-tools">
       <span class="hint">${this.store.priority ? 'In priority order' : 'In sheet order'}</span>
-      <button class="btn btn-sm" type="button" data-action="reorder">${ICON.sort}Reorder</button>
+      ${active.length > 1 ? `<button class="btn btn-sm" type="button" data-action="reorder" data-type="${type}">${ICON.sort}Reorder</button>` : ''}
     </div>`;
     const finished = [];
     let hidden = 0;
@@ -360,7 +368,7 @@ export class UI {
       if (!open.length) { finished.push(`<section class="proj is-finished">${head}</section>`); continue; }
       let rows = '';
       for (const [phase, items] of phasesOf(open)) {
-        if (phase) rows += `<li class="phase-label">${esc(phase)}</li>`;
+        if (phase) rows += `<li class="phase-label">${esc(phaseLabel(phase))}</li>`;
         rows += items.map((i) => this.rowHtml(i, { indent: !!phase })).join('');
       }
       html += `<section class="proj">${head}<ul class="list checklist">${rows}</ul></section>`;
@@ -376,16 +384,17 @@ export class UI {
 
   // ---- Reorder (drag handles; arrow keys on a focused handle)
 
-  openReorder() {
-    const ranking = this.store.ranking();
-    const typeOf = new Map(this.store.items.projects.map((i) => [i.name, i.type]));
+  openReorder(type) {
+    const label = type === 'Goal' ? 'goals' : 'projects';
+    // Only projects (or goals) that still have open steps are ranked.
+    const ranking = this.store.ranking(type).filter((n) => this.store.isActive(n, type));
     const rows = ranking.map((n) => `<li class="ro-item" data-name="${esc(n)}">
         <span class="ro-rank"></span>
-        <span class="ro-name">${esc(n)}${typeOf.get(n) === 'Goal' ? ' <span class="chip">Goal</span>' : ''}</span>
+        <span class="ro-name">${esc(n)}</span>
         <button type="button" class="ro-handle" aria-label="Move ${esc(n)} (drag, or use the arrow keys)">${ICON.grip}</button>
       </li>`).join('');
     this.showDialog(`<form method="dialog" novalidate>
-      <div class="dialog-head"><h2 id="dialog-title">Reorder projects and goals</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="dialog-head"><h2 id="dialog-title">Reorder ${label}</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div class="dialog-body">
         <p class="hint">Drag by the handle. Top is what you want to finish first. Saved to the Project Priority tab, so Claude uses the same order.</p>
         <ol class="ro-list">${rows}</ol>
@@ -395,7 +404,7 @@ export class UI {
       const names = [...this.dialog.querySelectorAll('.ro-item')].map((li) => li.dataset.name);
       this.closeDialog();
       if (names.join('\n') === ranking.join('\n')) return;
-      const ok = await this.store.reorder(names);
+      const ok = await this.store.reorder(type, names);
       this.toast(ok ? 'Order saved' : 'Couldn\'t save the order.', { error: !ok });
     });
     const list = this.dialog.querySelector('.ro-list');
@@ -467,7 +476,7 @@ export class UI {
       html += `<div class="empty"><strong>${done.length ? 'All done' : 'Nothing here'}</strong>${done.length ? 'Every step is finished.' : 'No steps for this device.'}</div>`;
     } else {
       for (const [phase, items] of phasesOf(open)) {
-        html += this.section(phase || (phasesOf(open).length > 1 ? 'Other steps' : 'Steps'), items);
+        html += this.section(phaseLabel(phase) || (phasesOf(open).length > 1 ? 'Other steps' : 'Steps'), items);
       }
     }
     if (done.length) {
@@ -516,7 +525,7 @@ export class UI {
     else if (action === 'edit') { const it = this.find(kind, id); if (it) this.openEdit(it); }
     else if (action === 'add-step') this.openAdd({ type: 'step', group: { type: el.dataset.type, name: el.dataset.name } });
     else if (action === 'rename') this.openRename(el.dataset.type, el.dataset.name);
-    else if (action === 'reorder') this.openReorder();
+    else if (action === 'reorder') this.openReorder(el.dataset.type);
     else if (action === 'task-cat') {
       this.taskCat = el.dataset.cat;
       try { localStorage.setItem(TASK_CAT_KEY, this.taskCat); } catch { /* ignore */ }
@@ -587,11 +596,17 @@ export class UI {
       const cat = this.taskCat === 'all' ? 'personal' : this.taskCat;
       return `
         <label class="field"><span>Task</span><textarea name="item" rows="2" required autofocus ${item ? 'data-soft-focus="1"' : ''}>${esc(t.item)}</textarea></label>
-        <div class="field-row">
-          <label class="field"><span>Due</span><input type="date" name="due" value="${esc(t.due != null ? serialToISO(t.due) : '')}"></label>
-          ${item ? `<label class="field"><span>Source</span><input name="source" list="source-options" value="${esc(t.source)}" autocomplete="off"><datalist id="source-options">${sources.map((v) => `<option value="${esc(v)}">`).join('')}</datalist></label>` : `<label class="field"><span>Quick pick</span><select name="quick"><option value="">—</option><option value="${today}">Today</option><option value="${today + 1}">Tomorrow</option><option value="${today + 7}">In a week</option></select></label>`}
+        <div class="field">
+          <label for="due-input">Due</label>
+          <input type="date" id="due-input" name="due" value="${esc(t.due != null ? serialToISO(t.due) : '')}">
+          <div class="due-quick" role="group" aria-label="Quick due dates">
+            <button type="button" data-due="${today}">Today</button>
+            <button type="button" data-due="${today + 1}">Tomorrow</button>
+            <button type="button" data-due="${today + 7}">Next week</button>
+            <button type="button" data-due="">No date</button>
+          </div>
         </div>
-        ${item ? '' : `<label class="field"><span>Category</span><select name="source">${CATEGORIES.map((c) => `<option value="${esc(CATEGORY_SOURCE[c])}"${c === cat ? ' selected' : ''}>${esc(CATEGORY_LABEL[c])}</option>`).join('')}</select></label>`}
+        ${item ? `<label class="field"><span>Source</span><input name="source" list="source-options" value="${esc(t.source)}" autocomplete="off"><datalist id="source-options">${sources.map((v) => `<option value="${esc(v)}">`).join('')}</datalist></label>` : `<label class="field"><span>Category</span><select name="source">${CATEGORIES.map((c) => `<option value="${esc(CATEGORY_SOURCE[c])}"${c === cat ? ' selected' : ''}>${esc(CATEGORY_LABEL[c])}</option>`).join('')}</select></label>`}
         <label class="field"><span>Notes</span><textarea name="notes" rows="2">${esc(t.notes)}</textarea></label>
         ${this.deviceSelect(t.device)}`;
     }
@@ -677,10 +692,7 @@ export class UI {
       const sel = this.dialog.querySelector('[data-phase-source]');
       sel?.addEventListener('change', () => this.updatePhaseOptions());
       this.updatePhaseOptions();
-      const quick = this.dialog.querySelector('[name="quick"]');
-      quick?.addEventListener('change', () => {
-        if (quick.value) this.dialog.querySelector('[name="due"]').value = serialToISO(Number(quick.value));
-      });
+
     };
     render(type);
   }
