@@ -42,7 +42,7 @@ const shot = async (name) => { if (process.env.SHOTS) await page.screenshot({ pa
 const grid = (id) => page.evaluate((i) => window.hub.store.backend.grids[i], id);
 const settle = () => page.waitForFunction(() => window.hub && !window.hub.store.status.loading && window.hub.store.status.saving === 0, null, { timeout: 5000 }).then(() => page.waitForTimeout(1800));
 
-await page.goto(base + '?demo=1#/tasks');
+await page.goto(base + '?demo=1#/all');
 await page.evaluate(() => localStorage.setItem('hub.device', 'all'));
 await page.reload();
 await settle();
@@ -56,41 +56,56 @@ check((await grid(2)).some((r) => r[10] === 'P-dm10aj'), 'old step written to Pr
 check(!(await grid(0)).some((r) => r[10] === 'P-dm10aj'), 'old step removed from Projects');
 check((await grid(2)).find((r) => r[10] === 'P-dm10aj')?.[11] > 40000, 'Archived on is a date');
 
-// Tasks view
-check(await page.locator('.section-head.is-overdue').count() === 1, 'overdue section shows');
+// Board
+// Reading order on screen: top to bottom, then left to right.
+const cats = await page.locator('.view > .board .note').evaluateAll((els) => els
+  .map((e) => ({ r: e.getBoundingClientRect(), c: e.className.match(/c-(\w+)/)[1] }))
+  .sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left).map((x) => x.c));
+check(cats[0] === 'projects' && cats.at(-1) === 'homework', 'board puts projects first and homework last');
+check(await page.locator('.note.c-homework', { hasText: 'PH 121' }).locator('.ni').count() === 2, 'homework is grouped into one card per course');
+check(await page.locator('.note', { hasText: 'Robot arm controller' }).locator('text=Order the servo motors').count() === 1, 'project card shows its open steps');
+check(await page.locator('.ni-due.is-overdue').count() === 1, 'overdue homework is marked');
 check(await page.locator('text=Follow up with the recruiter').count() === 0, 'skipped task hidden');
-await shot('01-tasks');
+await shot('01-board');
+
+// Filters
+await page.locator('#filters [data-filter="homework"]').click();
+await page.waitForTimeout(200);
+check(await page.locator('.board .note').evaluateAll((els) => els.every((e) => e.classList.contains('c-homework'))), 'homework filter shows only homework');
+await shot('01b-homework');
+await page.locator('#filters [data-filter="all"]').click();
+await page.waitForTimeout(200);
 
 // Check off a task
-await page.locator('[aria-label="Mark done: Physics problem set 7"]').click();
+await page.locator('[aria-label="Mark done: PH 121 Problem set 7"]').click();
 await page.waitForSelector('.toast:not([hidden])');
 await settle();
 let row = (await grid(1)).find((r) => r[9] === 'T-dm01ba');
 check(row[4] === true && typeof row[8] === 'number', 'check-off writes Done and Done on');
-check(await page.locator('.row-title', { hasText: 'Physics problem set 7' }).count() === 0, 'checked task leaves the list');
+check(await page.locator('.ni-text', { hasText: 'Problem set 7' }).count() === 0, 'checked task leaves the board');
 
 // Undo from the Done view
 await page.goto(base + '?demo=1#/done');
-await page.waitForSelector('text=Physics problem set 7');
+await page.waitForSelector('text=PH 121 Problem set 7');
 await shot('02-done');
-await page.locator('[aria-label="Mark not done: Physics problem set 7"]').click();
+await page.locator('[aria-label="Mark not done: PH 121 Problem set 7"]').click();
 await page.waitForTimeout(600);
 await settle();
 row = (await grid(1)).find((r) => r[9] === 'T-dm01ba');
 check(row[4] === false && row[8] === '', 'uncheck clears Done and Done on');
 
 // Device filter
-await page.goto(base + '?demo=1#/tasks');
+await page.goto(base + '?demo=1#/all');
 await settle();
-await page.locator('[data-device="phone"]').click();
-check(await page.locator('text=Calculus quiz 4').count() === 0, 'phone filter hides Computer task');
+await page.selectOption('#device', 'phone');
+check(await page.locator('text=Quiz 4').count() === 0, 'phone filter hides Computer task');
 check(await page.locator('text=Reading: chapter 9').count() === 1, 'phone filter keeps phone task');
-await page.locator('[data-device="laptop"]').click();
+await page.selectOption('#device', 'laptop');
 check(await page.locator('text=Set up the backup script on the desktop').count() === 0, 'laptop filter hides Desktop task');
-await page.locator('[data-device="desktop"]').click();
+await page.selectOption('#device', 'desktop');
 check(await page.locator('text=Set up the backup script on the desktop').count() === 1, 'desktop filter shows Desktop task');
 check(await page.locator('text=Reading: chapter 9').count() === 0, 'desktop filter hides phone task');
-await page.locator('[data-device="all"]').click();
+await page.selectOption('#device', 'all');
 
 // Add a task
 await page.locator('#fab').click();
@@ -102,11 +117,34 @@ let added = (await grid(1)).find((r) => r[1] === 'Email the lab TA');
 check(added && /^T-[a-z0-9]{6}$/.test(added[9]) && added[2] === 'Task' && added[4] === false, 'add task writes a full row with ID');
 check(await page.locator('text=Email the lab TA').count() === 1, 'added task shows');
 
+// Quick add on the homework filter files it as homework
+await page.goto(base + '?demo=1#/homework');
+await settle();
+await page.fill('.quick-add input', 'BIO 101 Worksheet 2');
+await page.press('.quick-add input', 'Enter');
+await settle();
+added = (await grid(1)).find((r) => r[1] === 'BIO 101 Worksheet 2');
+check(added && added[2] === 'Canvas', 'quick add uses the filter\'s category');
+check(await page.locator('.note', { hasText: 'BIO 101' }).count() === 1, 'new course gets its own card');
+
+// Card + button presets the course
+await page.locator('.note', { hasText: 'PH 121' }).locator('[data-action="card-add"]').click();
+check((await page.inputValue('textarea[name="item"]')) === 'PH 121 ', 'course card + prefills the course');
+check((await page.inputValue('select[name="source"]')) === 'Canvas', 'course card + picks Homework');
+await page.locator('button[value="cancel"]').click();
+
+// Course page
+await page.locator('.note-title', { hasText: 'PH 121' }).click();
+await page.waitForSelector('h2:has-text("PH 121")');
+check(await page.locator('.list .row').count() === 2, 'course page lists its tasks');
+await page.goto(base + '?demo=1#/all');
+await settle();
+
 // Projects view and a project page
 await page.goto(base + '?demo=1#/projects');
 await settle();
 await shot('03-projects');
-await page.locator('.card', { hasText: 'Robot arm controller' }).click();
+await page.locator('.note-title', { hasText: 'Robot arm controller' }).click();
 await page.waitForSelector('h2:has-text("Robot arm controller")');
 await shot('04-project');
 check(await page.locator('.section-head', { hasText: '[2] Hardware' }).count() === 1, 'steps grouped by phase');
@@ -167,10 +205,10 @@ check(!(await grid(0)).some((r) => r[4] === 'Pick a sensor'), 'delete removes th
 await page.goto(base + '?demo=1#/goals');
 await settle();
 await shot('05-goals');
-check(await page.locator('.card', { hasText: 'Run a half marathon' }).count() === 1, 'goals view lists goals');
+check(await page.locator('.note', { hasText: 'Run a half marathon' }).count() === 1, 'goals view lists goals');
 
 // Add dialog screenshot
-await page.goto(base + '?demo=1#/tasks');
+await page.goto(base + '?demo=1#/all');
 await settle();
 await page.locator('#fab').click();
 await page.waitForTimeout(400);

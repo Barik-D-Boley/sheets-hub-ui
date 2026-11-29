@@ -34,10 +34,10 @@ function t(added, item, source, due, done, skip, notes, device, doneOn, id) {
 }
 
 const TASK_ROWS = [
-  t(T - 3, 'Physics problem set 7', 'Canvas', T - 1, false, false, 'Hard copy, due at 5 PM', '', null, 'T-dm01ba'),
-  t(T - 3, 'Calculus quiz 4', 'Canvas', T, false, false, '', 'Computer', null, 'T-dm02bb'),
-  t(T - 2, 'Reading: chapter 9', 'Canvas', T + 2, false, false, '', '', null, 'T-dm03bc'),
-  t(T - 2, 'Lab report: tensile test', 'Canvas', T + 5, false, false, 'Use the template from week 3', 'Computer', null, 'T-dm04bd'),
+  t(T - 3, 'PH 121 Problem set 7', 'Canvas', T - 1, false, false, 'Hard copy, due at 5 PM', '', null, 'T-dm01ba'),
+  t(T - 3, 'MATH 215 Quiz 4', 'Canvas', T, false, false, '', 'Computer', null, 'T-dm02bb'),
+  t(T - 2, 'ENG 150 Reading: chapter 9', 'Canvas', T + 2, false, false, '', '', null, 'T-dm03bc'),
+  t(T - 2, 'PH 121 Lab report: tensile test', 'Canvas', T + 5, false, false, 'Use the template from week 3', 'Computer', null, 'T-dm04bd'),
   t(T - 1, 'Reply to the club advisor about the meeting time', 'Email follow-up', '', false, false, 'No reply since last week', '', null, 'T-dm05be'),
   t(T - 1, 'Follow up with the recruiter', 'Email follow-up', '', false, true, 'No reply in 3 weeks', '', T - 1, 'T-dm06bf'),
   t(T - 4, 'Pick up groceries', 'Task', T - 2, true, false, '', '', T - 2, 'T-dm07bg'),

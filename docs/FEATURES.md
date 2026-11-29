@@ -17,18 +17,30 @@ Each feature lists what "done" means. Build order is at the bottom.
 - Refreshes when you pull the refresh button and when the app comes back to the foreground after more than a minute.
 - If a required column is missing, shows which one instead of breaking.
 
-## 3. Tasks view
+## 3. Board
 
-- Lists Planner Log rows that are neither Done nor Skip.
-- Groups them into Overdue, Today, Upcoming and No due date. Upcoming is sorted by due date.
-- Each row shows the item, the due date, the source (unless it's `Task`), a device label and a notes preview.
+The main screen is a board of cards, like Google Keep, so everything you could do is visible at a glance without opening anything.
 
-## 4. Projects and Goals views
+- Every project and goal is a card that lists its open steps, in sheet order, with a tick box on each. The header shows the project number, the current phase and how many steps are done.
+- Planner Log tasks are cards too, sorted into categories by `Source`:
+  - **Homework**: `Canvas`. One card per course, taken from the start of the item (`MATH 316 Problem set 11` goes on the **MATH 316** card as "Problem set 11"). Items without a course code go on an **Other** card.
+  - **Email**: any `Source` starting with `Email`.
+  - **Calling**: `Calling`.
+  - **Personal**: everything else, including `Task`.
+- Cards are in a fixed order: projects, goals, personal, email, calling, then homework last. Projects come first on purpose; homework is there when you want it, but due dates don't push it to the top. Within homework, the course with the nearest due date comes first.
+- A card shows up to 6 open items, then "+N more". Tapping the card's title opens the full list.
+- Cards are laid out in columns (2 on a phone, 3 on a tablet, 4 on a wide screen). Each card goes into the shortest column, so the order reads left to right, top to bottom.
+- Each category has its own card color, in light and dark mode.
+- Projects and goals with nothing left open go in a collapsed "Finished" section at the bottom.
 
-- Projects lists each project (Type `Project`) with its number, open-step count and a progress bar. Goals does the same for Type `Goal`.
-- Tapping a project opens its steps grouped by phase, in sheet order. Open steps come first; finished steps are collapsed under "Show finished".
-- Projects with no open steps (after filtering) go in a "Finished" section at the bottom.
-- Flags show as labels. `IMPORTANT` and `CRITICAL` stand out.
+## 4. Filters, full lists and adding from the board
+
+- A row of filter chips: **All, Projects, Goals, Personal, Email, Calling, Homework, Done**. Each device remembers the last filter.
+- An "Add a task…" box at the top of the All and task-category filters adds a Planner Log row with one tap of Enter. On a category filter it uses that category's `Source` (`Task`, `Email check`, `Calling`, `Canvas`).
+- Each card has a "+" button. On a project or goal it adds a step to that project; on a category card it adds a task in that category, and on a course card it starts the task with the course code.
+- A project's full page groups its steps by phase, with "Add step", "Rename" and "Show finished".
+- A category or course page lists all its open tasks with due dates and notes, plus the ones finished this week.
+- Flags show as labels. `IMPORTANT` and `CRITICAL` stand out. Overdue due dates are red, but only inside their card.
 
 ## 5. Check off and undo
 
@@ -39,14 +51,14 @@ Each feature lists what "done" means. Build order is at the bottom.
 
 ## 6. Device filter
 
-- Phone / Laptop / Desktop / All, as described in [SHEET.md](SHEET.md).
+- Phone / Laptop / Desktop / All devices, picked from the menu in the top bar, as described in [SHEET.md](SHEET.md).
 - Each device remembers its own choice. The first-time default is Phone on phones and All elsewhere.
 - The filter applies to every view, including counts and progress.
 
 ## 7. Add
 
 - A "+" button opens a form with a choice of: Task, Step, Project (new), Goal (new).
-- Task: item (required), due date, notes, device. Saved to Planner Log with `Source` = `Task` and `Date Added` = today.
+- Task: item (required), due date, category, notes, device. Saved to Planner Log with the category's `Source` and `Date Added` = today. Editing a task shows `Source` as text, so any value can be used.
 - Step: project or goal (picked from a list), phase (suggestions from that project's phases), step (required), details, flag, device. Saved right after that project's last open step.
 - New project or goal: name (required), first step (required), phase, details, device. A new project gets the next `#`.
 - New rows get an `ID`, and checkboxes and dropdowns work in the sheet.
@@ -76,7 +88,7 @@ Each feature lists what "done" means. Build order is at the bottom.
 1. Planning docs (this file, README, SHEET, SETUP, CLAUDE.md).
 2. Data layer: header mapping, row parsing, ID lookup, Sheets API calls, demo backend.
 3. Sign in and sheet setup screen.
-4. Tasks, Projects, Goals and Done views with the device filter.
+4. Board with category cards, filters and the device filter.
 5. Check off, undo, add, edit, delete.
 6. Archive and repairs on load.
 7. Manifest, icons, service worker.

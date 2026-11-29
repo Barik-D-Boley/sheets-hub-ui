@@ -15,8 +15,9 @@ Claude can already read and edit Google Sheets through its Sheets connector, so 
 
 ## What it does
 
-- **Tasks** (Planner Log tab): one-off tasks sorted by due date, with overdue ones highlighted.
-- **Projects** and **Goals** (Projects tab, split by `Type`): steps grouped by phase, with flags and progress.
+- **A board of cards**, like Google Keep. Every project and goal is a card listing its open steps, and tasks are grouped into Personal, Email, Calling and one card per homework course. You can skim everything and tick things off without opening anything.
+- **Projects first**: cards run projects, goals, personal, email, calling, then homework, so due dates don't decide what you see first.
+- **Filters**: All, Projects, Goals, Personal, Email, Calling, Homework and Done.
 - **Done**: everything finished in the last 7 days, so you can undo.
 - **Device filter**: Phone / Laptop / Desktop / All. Each device remembers its own setting.
 - **Add, edit, delete** tasks, steps, projects and goals.

@@ -1,6 +1,7 @@
 // Rendering and event handling.
 import { todaySerial, serialToDate, serialToISO, isoToSerial, deviceAllowed } from './schema.js';
 import { RECENT_DONE_DAYS } from './config.js';
+import { FILTERS, FILTER_KEYS, TASK_CATS, CAT_LABEL, CAT_SOURCE, buildCards, cardTasks, categoryOf, splitCourse } from './board.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -23,6 +24,9 @@ export function esc(s) {
 }
 
 const DEVICE_KEY = 'hub.device';
+const FILTER_KEY = 'hub.filter';
+// Open items shown on a board card before "+N more".
+const CARD_ITEMS = 6;
 const MODES = ['phone', 'laptop', 'desktop', 'all'];
 const MODE_LABEL = { phone: 'Phone', laptop: 'Laptop', desktop: 'Desktop', all: 'All' };
 
@@ -97,6 +101,11 @@ export class UI {
       try { const m = localStorage.getItem(DEVICE_KEY); if (MODES.includes(m)) return m; } catch { /* ignore */ }
       return defaultMode();
     })();
+    this.filter = (() => {
+      try { const f = localStorage.getItem(FILTER_KEY); if (FILTER_KEYS.includes(f) && f !== 'done') return f; } catch { /* ignore */ }
+      return 'all';
+    })();
+    this.cols = 0;
     this.view = $('#view');
     this.dialog = $('#dialog');
     this.toastEl = $('#toast');
@@ -109,17 +118,18 @@ export class UI {
 
   bind() {
     window.addEventListener('hashchange', () => { this.render(); window.scrollTo(0, 0); });
-    $('#device-switch').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-device]');
-      if (!b) return;
-      this.mode = b.dataset.device;
+    $('#device').addEventListener('change', (e) => {
+      this.mode = e.target.value;
       try { localStorage.setItem(DEVICE_KEY, this.mode); } catch { /* ignore */ }
       this.render();
     });
+    $('#filters').innerHTML = FILTERS.map((f) => `<a href="#/${f.key}" data-filter="${f.key}">${esc(f.label)}</a>`).join('');
+    window.addEventListener('resize', () => { if (this.route().view === 'board' && this.colCount() !== this.cols) this.layoutBoard(); });
     $('#refresh').addEventListener('click', () => this.store.refresh());
     $('#menu-btn').addEventListener('click', () => this.openMenu());
     $('#fab').addEventListener('click', () => this.openAdd());
     this.view.addEventListener('click', (e) => this.onViewClick(e));
+    this.view.addEventListener('submit', (e) => this.onQuickAdd(e));
     this.view.addEventListener('toggle', (e) => {
       const d = e.target;
       if (!d.dataset?.key) return;
@@ -137,8 +147,16 @@ export class UI {
     if (parts[0] === 'g' && parts.length >= 3) {
       return { view: 'group', type: parts[1] === 'goal' ? 'Goal' : 'Project', name: decodeURIComponent(parts.slice(2).join('/')) };
     }
-    if (['tasks', 'projects', 'goals', 'done'].includes(parts[0])) return { view: parts[0] };
-    return { view: 'tasks' };
+    if (parts[0] === 'c' && parts.length >= 3 && TASK_CATS.includes(parts[1])) {
+      return { view: 'cat', cat: parts[1], name: decodeURIComponent(parts.slice(2).join('/')) };
+    }
+    if (parts[0] === 'done') return { view: 'done' };
+    if (FILTER_KEYS.includes(parts[0])) return { view: 'board', filter: parts[0] };
+    return { view: 'board', filter: this.filter };
+  }
+
+  boardHref() {
+    return `#/${this.filter}`;
   }
 
   groupHref(type, name) {
@@ -154,14 +172,18 @@ export class UI {
   render() {
     document.body.classList.remove('is-setup');
     const r = this.route();
-    for (const b of document.querySelectorAll('[data-device]')) b.setAttribute('aria-checked', String(b.dataset.device === this.mode));
-    const tab = r.view === 'group' ? (r.type === 'Goal' ? 'goals' : 'projects') : r.view;
-    for (const a of document.querySelectorAll('.tabbar a')) {
-      if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    if (r.view === 'board' && r.filter !== this.filter) {
+      this.filter = r.filter;
+      try { localStorage.setItem(FILTER_KEY, this.filter); } catch { /* ignore */ }
     }
+    $('#device').value = this.mode;
+    const current = r.view === 'done' ? 'done' : this.filter;
+    for (const a of document.querySelectorAll('#filters a')) {
+      if (a.dataset.filter === current) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+    document.body.classList.toggle('is-board', r.view === 'board');
     this.renderBanner();
     this.renderSync();
-    this.renderBadges();
 
     const s = this.store.status;
     if (s.schemaError) {
@@ -173,11 +195,20 @@ export class UI {
       this.view.innerHTML = '<div class="empty"><strong>Loading…</strong>Reading the sheet.</div>';
       return;
     }
-    if (r.view === 'tasks') this.view.innerHTML = this.renderTasks();
-    else if (r.view === 'projects') this.view.innerHTML = this.renderGroups('Project');
-    else if (r.view === 'goals') this.view.innerHTML = this.renderGroups('Goal');
+    // Re-rendering the board must not wipe a half-typed quick add.
+    const draft = this.view.querySelector('.quick-add input');
+    const draftText = draft?.value || '';
+    const draftFocused = draft && document.activeElement === draft;
+    if (r.view === 'board') this.view.innerHTML = this.renderBoard(r.filter);
     else if (r.view === 'done') this.view.innerHTML = this.renderDone();
+    else if (r.view === 'cat') this.view.innerHTML = this.renderCat(r.cat, r.name);
     else this.view.innerHTML = this.renderGroup(r.type, r.name);
+    if (r.view === 'board') {
+      this.layoutBoard();
+      const input = this.view.querySelector('.quick-add input');
+      if (input && draftText) input.value = draftText;
+      if (input && draftFocused) input.focus();
+    }
     // Keep "Show finished" sections open across re-renders.
     for (const d of this.view.querySelectorAll('details[data-key]')) {
       if (this.openDetails.has(d.dataset.key)) d.open = true;
@@ -189,14 +220,6 @@ export class UI {
     const busy = s.loading || s.saving > 0;
     document.body.classList.toggle('is-busy', busy);
     $('#sync').textContent = s.saving > 0 ? 'Saving…' : s.loading ? 'Syncing…' : ago(this.store.loadedAt);
-  }
-
-  renderBadges() {
-    const today = todaySerial();
-    const n = this.store.items.tasks.filter((t) => !t.finished && this.visible(t) && t.due !== null && t.due <= today).length;
-    const b = document.querySelector('[data-badge="tasks"]');
-    b.hidden = n === 0;
-    b.textContent = n > 99 ? '99+' : String(n);
   }
 
   renderBanner() {
@@ -285,74 +308,151 @@ export class UI {
 
   // ---- Views
 
-  renderTasks() {
-    const today = todaySerial();
-    const open = this.store.items.tasks.filter((t) => !t.finished);
-    const shown = open.filter((t) => this.visible(t));
-    const byDue = (a, b) => a.due - b.due || a.index - b.index;
-    const overdue = shown.filter((t) => t.due !== null && t.due < today).sort(byDue);
-    const dueToday = shown.filter((t) => t.due === today);
-    const upcoming = shown.filter((t) => t.due !== null && t.due > today).sort(byDue);
-    const noDate = shown.filter((t) => t.due === null);
-    if (!shown.length) {
-      return `<div class="empty"><strong>All clear</strong>No open tasks${this.mode === 'all' ? '' : ' for this device'}.</div>${this.hiddenNote(open.length, 'task')}`;
-    }
-    return [
-      this.section('Overdue', overdue, { cls: 'is-overdue' }),
-      this.section('Today', dueToday),
-      this.section('Upcoming', upcoming),
-      this.section('No due date', noDate),
-      this.hiddenNote(open.length - shown.length, 'task'),
-    ].join('');
-  }
+  // ---- Board
 
-  renderGroups(type) {
-    const groups = groupsOf(this.store.items.projects, type);
-    const label = type === 'Goal' ? 'goal' : 'project';
-    if (!groups.length) {
-      return `<div class="empty"><strong>No ${label}s yet</strong>Tap + to add one.</div>`;
-    }
-    const active = [];
-    const finished = [];
-    let hidden = 0;
-    for (const g of groups) {
-      const steps = g.steps.filter((s) => this.visible(s));
-      if (!steps.length) { hidden++; continue; }
-      const open = steps.filter((s) => !s.finished);
-      const card = { g, steps, open };
-      (open.length ? active : finished).push(card);
-    }
-    const cardHtml = ({ g, steps, open }) => {
-      const doneCount = steps.length - open.length;
-      const pct = Math.round((doneCount / steps.length) * 100);
-      const flags = [...new Set(open.map((s) => s.flag).filter(Boolean))];
-      return `<a class="card${open.length ? '' : ' is-finished'}" href="${this.groupHref(type, g.name)}">
-        <div class="card-top">
-          ${g.num !== null ? `<span class="card-num">${esc(g.num)}</span>` : ''}
-          <span class="card-name">${esc(g.name)}</span>
-        </div>
-        <div class="card-meta">
-          <span>${open.length ? `${open.length} open` : 'All done'} · ${doneCount} done</span>
-          ${flags.map((f) => `<span class="chip ${HOT_FLAGS.has(f.toUpperCase()) ? 'is-hot' : 'is-flag'}">${esc(f)}</span>`).join('')}
-        </div>
-        <div class="progress" aria-hidden="true"><span style="width:${pct}%"></span></div>
-      </a>`;
-    };
+  renderBoard(filter) {
+    const cards = buildCards(this.store.items, filter, (i) => this.visible(i));
+    const active = cards.filter((c) => c.open.length);
+    const finished = cards.filter((c) => !c.open.length);
     let html = '';
-    if (active.length) html += `<div class="cards">${active.map(cardHtml).join('')}</div>`;
-    else html += `<div class="empty"><strong>Nothing open</strong>Every ${label} here is finished${this.mode === 'all' ? '' : ' for this device'}.</div>`;
-    if (finished.length) {
-      html += `<details class="finished" data-key="fin-${type}"><summary>${ICON.chevron}Finished ${label}s (${finished.length})</summary><div class="cards">${finished.map(cardHtml).join('')}</div></details>`;
+    if (TASK_CATS.includes(filter) || filter === 'all') {
+      const label = filter === 'all' ? 'task' : `${CAT_LABEL[filter].toLowerCase()} task`;
+      html += `<form class="quick-add" data-cat="${filter === 'all' ? 'personal' : filter}" autocomplete="off">
+        <input name="item" placeholder="Add a ${esc(label)}…" aria-label="Add a ${esc(label)}" enterkeyhint="done">
+        <button class="icon-btn" type="submit" aria-label="Add">${ICON.plus}</button>
+      </form>`;
     }
-    if (hidden && this.mode !== 'all') {
-      html += `<p class="note">${hidden} ${label}${hidden === 1 ? ' has' : 's have'} nothing for the ${MODE_LABEL[this.mode]} filter.</p>`;
+    if (active.length) {
+      html += `<div class="board">${active.map((c) => this.noteHtml(c)).join('')}</div>`;
+    } else {
+      const what = filter === 'all' ? 'Nothing open' : `No open ${FILTERS.find((f) => f.key === filter).label.toLowerCase()}`;
+      html += `<div class="empty"><strong>${esc(what)}</strong>${this.mode === 'all' ? 'Tap + to add something.' : `Nothing for the ${MODE_LABEL[this.mode]} filter. Switch to All to see everything.`}</div>`;
+    }
+    if (finished.length) {
+      html += `<details class="finished" data-key="fin-${filter}"><summary>${ICON.chevron}Finished (${finished.length})</summary><div class="board">${finished.map((c) => this.noteHtml(c)).join('')}</div></details>`;
     }
     return html;
   }
 
+  noteHtml(card) {
+    const shown = card.open.slice(0, CARD_ITEMS);
+    const more = card.open.length - shown.length;
+    const addLabel = card.group ? `Add a step to ${card.title}` : `Add to ${card.title}`;
+    const addData = card.group
+      ? `data-group-type="${esc(card.group.type)}" data-group-name="${esc(card.group.name)}"`
+      : `data-source="${esc(card.preset.source)}" data-prefix="${esc(card.preset.prefix)}"`;
+    const meta = [];
+    if (card.num !== null) meta.push(`#${card.num}`);
+    if (card.sub) meta.push(card.sub);
+    if (card.group && card.total) meta.push(`${card.done}/${card.total}`);
+    return `<article class="note c-${card.cat}${card.open.length ? '' : ' is-finished'}" data-card="${esc(card.key)}">
+      <div class="note-head">
+        <a class="note-title" href="${card.href}">
+          <span class="note-name">${esc(card.title)}</span>
+          ${meta.length ? `<span class="note-meta">${esc(meta.join(' · '))}</span>` : ''}
+        </a>
+        <button class="note-add" type="button" data-action="card-add" ${addData} aria-label="${esc(addLabel)}">${ICON.plus}</button>
+      </div>
+      ${shown.length ? `<ul class="note-list">${shown.map((i) => this.noteItemHtml(i, card)).join('')}</ul>` : '<p class="note-empty">All done</p>'}
+      ${more > 0 ? `<a class="note-more" href="${card.href}">+${more} more</a>` : ''}
+    </article>`;
+  }
+
+  noteItemHtml(item, card) {
+    const today = todaySerial();
+    const isTask = item.kind === 'tasks';
+    let title = isTask ? item.item : item.task;
+    if (card.cat === 'homework' && card.title !== 'Other') title = splitCourse(title).rest;
+    const bits = [];
+    if (isTask && item.due !== null) {
+      const d = dueLabel(item.due, today);
+      bits.push(`<span class="ni-due ${d.cls}">${esc(d.text.replace(/^Due /, ''))}</span>`);
+    }
+    if (!isTask && item.flag) bits.push(`<span class="chip ${HOT_FLAGS.has(item.flag.toUpperCase()) ? 'is-hot' : 'is-flag'}">${esc(item.flag)}</span>`);
+    const dev = (item.device || '').toLowerCase();
+    if (this.mode !== 'phone' && dev === 'computer') bits.push(`<span class="ni-dev" title="Computer">${ICON.laptop}</span>`);
+    else if (this.mode !== 'phone' && dev === 'desktop') bits.push(`<span class="ni-dev" title="Desktop">${ICON.desktop}</span>`);
+    const full = isTask ? item.item : item.task;
+    return `<li class="row ni" data-row="${esc(item.id)}">
+      <button class="check" type="button" role="checkbox" aria-checked="false" aria-label="${esc(`Mark done: ${full}`)}" data-action="toggle" data-kind="${item.kind}" data-id="${esc(item.id)}"><span class="box">${ICON.check}</span></button>
+      <button class="ni-main" type="button" data-action="edit" data-kind="${item.kind}" data-id="${esc(item.id)}">
+        <span class="ni-text">${esc(title)}</span>
+        ${bits.length ? `<span class="ni-bits">${bits.join('')}</span>` : ''}
+      </button>
+    </li>`;
+  }
+
+  colCount() {
+    const w = this.view.clientWidth;
+    return w >= 1000 ? 4 : w >= 680 ? 3 : 2;
+  }
+
+  // Masonry: each card goes into whichever column is shortest, so reading
+  // order stays left to right, top to bottom (projects first).
+  layoutBoard() {
+    this.cols = this.colCount();
+    for (const board of this.view.querySelectorAll('.board')) {
+      const cards = [...board.querySelectorAll(':scope > .note, :scope > .board-col > .note')];
+      board.innerHTML = '';
+      board.style.setProperty('--cols', this.cols);
+      const cols = Array.from({ length: this.cols }, () => {
+        const c = document.createElement('div');
+        c.className = 'board-col';
+        board.append(c);
+        return c;
+      });
+      for (const card of cards) {
+        let best = cols[0];
+        for (const c of cols) if (c.offsetHeight < best.offsetHeight) best = c;
+        best.append(card);
+      }
+    }
+  }
+
+  renderCat(cat, name) {
+    const back = `<a class="icon-btn back" href="${this.boardHref()}" aria-label="Back">${ICON.back}</a>`;
+    const since = todaySerial() - (RECENT_DONE_DAYS - 1);
+    const all = cardTasks(this.store.items.tasks, cat, name);
+    const shown = all.filter((t) => this.visible(t));
+    const open = shown.filter((t) => !t.finished);
+    const done = shown.filter((t) => t.finished && t.doneOn !== null && t.doneOn >= since);
+    const prefix = cat === 'homework' && name !== 'Other' ? `${name} ` : '';
+    let html = `<div class="detail-head">${back}
+      <div class="detail-title">
+        <h2>${esc(name)}</h2>
+        <p>${cat === 'homework' ? 'Homework · ' : ''}${open.length} open</p>
+      </div>
+    </div>
+    <div class="detail-actions">
+      <button class="btn btn-sm" type="button" data-action="card-add" data-source="${esc(CAT_SOURCE[cat])}" data-prefix="${esc(prefix)}">${ICON.plus}Add task</button>
+    </div>`;
+    if (open.length) {
+      html += `<ul class="list">${open.map((t) => this.rowHtml(t)).join('')}</ul>`;
+    } else {
+      html += `<div class="empty"><strong>All clear</strong>Nothing open here${this.mode === 'all' ? '' : ' for this device'}.</div>`;
+    }
+    if (done.length) {
+      html += `<details class="finished" data-key="fin-c-${esc(cat)}-${esc(name)}"><summary>${ICON.chevron}Finished this week (${done.length})</summary><ul class="list">${done.map((t) => this.rowHtml(t)).join('')}</ul></details>`;
+    }
+    html += this.hiddenNote(all.filter((t) => !t.finished).length - open.length, 'task');
+    return html;
+  }
+
+  async onQuickAdd(e) {
+    const form = e.target.closest('.quick-add');
+    if (!form) return;
+    e.preventDefault();
+    const input = form.querySelector('input');
+    const item = input.value.trim();
+    if (!item) return;
+    input.value = '';
+    const ok = await this.store.addTask({ item, source: CAT_SOURCE[form.dataset.cat] || 'Task', due: null, notes: '', device: '' });
+    this.toast(ok ? 'Task added' : 'Couldn\'t add the task.', { error: !ok });
+  }
+
   renderGroup(type, name) {
     const all = this.store.items.projects.filter((i) => i.type === type && i.name === name);
-    const back = `<a class="icon-btn back" href="${type === 'Goal' ? '#/goals' : '#/projects'}" aria-label="Back">${ICON.back}</a>`;
+    const back = `<a class="icon-btn back" href="${this.boardHref()}" aria-label="Back">${ICON.back}</a>`;
     if (!all.length) {
       return `<div class="detail-head">${back}<div class="detail-title"><h2>${esc(name)}</h2></div></div><div class="empty"><strong>Not found</strong>This ${type.toLowerCase()} isn't in the sheet anymore.</div>`;
     }
@@ -423,6 +523,10 @@ export class UI {
     else if (action === 'edit') { const it = this.find(kind, id); if (it) this.openEdit(it); }
     else if (action === 'add-step') this.openAdd({ type: 'step', group: { type: el.dataset.type, name: el.dataset.name } });
     else if (action === 'rename') this.openRename(el.dataset.type, el.dataset.name);
+    else if (action === 'card-add') {
+      if (el.dataset.groupName) this.openAdd({ type: 'step', group: { type: el.dataset.groupType, name: el.dataset.groupName } });
+      else this.openAdd({ type: 'task', preset: { source: el.dataset.source, prefix: el.dataset.prefix } });
+    }
   }
 
   toggle(button, item) {
@@ -480,16 +584,20 @@ export class UI {
       </select></label>`;
   }
 
-  fieldsFor(type, item, group) {
+  fieldsFor(type, item, group, preset = {}) {
     const today = todaySerial();
     if (type === 'task') {
-      const t = item || {};
+      const t = item || { item: preset.prefix || '' };
+      const source = item ? t.source : (preset.source || 'Task');
+      const sources = [...new Set([...Object.values(CAT_SOURCE), ...this.store.items.tasks.map((i) => i.source).filter(Boolean)])];
+      const cat = categoryOf({ source });
       return `
         <label class="field"><span>Task</span><textarea name="item" rows="2" required autofocus ${item ? 'data-soft-focus="1"' : ''}>${esc(t.item)}</textarea></label>
         <div class="field-row">
           <label class="field"><span>Due</span><input type="date" name="due" value="${esc(t.due != null ? serialToISO(t.due) : '')}"></label>
-          ${item ? `<label class="field"><span>Source</span><input name="source" value="${esc(t.source)}"></label>` : `<label class="field"><span>Quick pick</span><select name="quick"><option value="">—</option><option value="${today}">Today</option><option value="${today + 1}">Tomorrow</option><option value="${today + 7}">In a week</option></select></label>`}
+          ${item ? `<label class="field"><span>Source</span><input name="source" list="source-options" value="${esc(t.source)}" autocomplete="off"><datalist id="source-options">${sources.map((v) => `<option value="${esc(v)}">`).join('')}</datalist></label>` : `<label class="field"><span>Quick pick</span><select name="quick"><option value="">—</option><option value="${today}">Today</option><option value="${today + 1}">Tomorrow</option><option value="${today + 7}">In a week</option></select></label>`}
         </div>
+        ${item ? '' : `<label class="field"><span>Category</span><select name="source">${TASK_CATS.map((c) => `<option value="${esc(CAT_SOURCE[c])}"${c === cat ? ' selected' : ''}>${esc(CAT_LABEL[c])}</option>`).join('')}</select></label>`}
         <label class="field"><span>Notes</span><textarea name="notes" rows="2">${esc(t.notes)}</textarea></label>
         ${this.deviceSelect(t.device)}`;
     }
@@ -539,19 +647,21 @@ export class UI {
 
   defaultAddType() {
     const r = this.route();
-    if (r.view === 'projects' || r.view === 'goals') return 'step';
+    if (r.view === 'board' && (r.filter === 'projects' || r.filter === 'goals')) return 'step';
     if (r.view === 'group') return 'step';
     return 'task';
   }
 
-  openAdd({ type, group } = {}) {
+  openAdd({ type, group, preset } = {}) {
     const r = this.route();
     type = type || this.defaultAddType();
     if (!group && r.view === 'group') group = { type: r.type, name: r.name };
-    if (!group && r.view === 'goals') {
+    if (!group && r.view === 'board' && r.filter === 'goals') {
       const g = groupsOf(this.store.items.projects, 'Goal')[0];
       if (g) group = { type: 'Goal', name: g.name };
     }
+    if (!preset && r.view === 'cat') preset = { source: CAT_SOURCE[r.cat], prefix: r.cat === 'homework' && r.name !== 'Other' ? `${r.name} ` : '' };
+    if (!preset && r.view === 'board' && TASK_CATS.includes(r.filter)) preset = { source: CAT_SOURCE[r.filter] };
     if (type === 'step' && !this.allGroups().length) type = 'project';
     const types = [['task', 'Task'], ['step', 'Step'], ['project', 'Project'], ['goal', 'Goal']];
     const render = (t) => {
@@ -561,7 +671,7 @@ export class UI {
           <div class="type-switch" role="radiogroup" aria-label="What to add">
             ${types.map(([k, l]) => `<button type="button" role="radio" aria-checked="${k === t}" data-type="${k}">${l}</button>`).join('')}
           </div>
-          ${this.fieldsFor(t, null, group)}
+          ${this.fieldsFor(t, null, group, preset || {})}
         </div>
         <div class="dialog-foot"><span class="spacer"></span><button class="btn" value="cancel">Cancel</button><button class="btn btn-primary" value="save">Add</button></div>
       </form>`, (fd) => this.submitAdd(t, fd));
@@ -601,9 +711,8 @@ export class UI {
     if (type === 'task') {
       if (!this.required(fd, 'item')) return;
       this.closeDialog();
-      const ok = await this.store.addTask({ item: text('item'), due: isoToSerial(text('due')), notes: text('notes'), device: text('device') });
+      const ok = await this.store.addTask({ item: text('item'), source: text('source') || 'Task', due: isoToSerial(text('due')), notes: text('notes'), device: text('device') });
       this.toast(ok ? 'Task added' : 'Couldn\'t add the task.', { error: !ok });
-      if (ok && this.route().view !== 'tasks') location.hash = '#/tasks';
     } else if (type === 'step') {
       if (!this.required(fd, 'task')) return;
       const [gType, ...rest] = text('group').split('|');
