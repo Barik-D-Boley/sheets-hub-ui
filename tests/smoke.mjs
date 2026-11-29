@@ -187,11 +187,17 @@ await page.goto(base + '?demo=1#/projects');
 await settle();
 await shot('07-dark');
 
-// Setup screen (no client ID configured)
+// Start screen without demo mode: the setup screen if no client ID is
+// configured, otherwise the sign-in screen.
+const { GOOGLE_CLIENT_ID } = await import(new URL('../js/config.js', import.meta.url));
 await page.emulateMedia({ colorScheme: 'light' });
 await page.goto(base);
 await page.waitForSelector('.setup');
-check(await page.locator('text=Almost ready').count() === 1, 'missing client ID shows setup screen');
+if (GOOGLE_CLIENT_ID) {
+  check(await page.locator('#signin').count() === 1, 'configured client ID shows sign-in screen');
+} else {
+  check(await page.locator('text=Almost ready').count() === 1, 'missing client ID shows setup screen');
+}
 await shot('08-setup');
 
 check(errors.length === 0, 'no console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));

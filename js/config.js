@@ -2,7 +2,7 @@
 
 // OAuth client ID from Google Cloud (see docs/SETUP.md). It only works from
 // the origins listed in the Google Cloud console.
-export const GOOGLE_CLIENT_ID = '';
+export const GOOGLE_CLIENT_ID = '421586600086-mqbolggs7tphet6v1b2mgi1566frp482.apps.googleusercontent.com';
 
 // Only spreadsheet access is requested.
 export const SCOPES = 'https://www.googleapis.com/auth/spreadsheets';
