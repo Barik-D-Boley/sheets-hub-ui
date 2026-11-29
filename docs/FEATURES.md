@@ -7,7 +7,8 @@ Each feature lists what "done" means. Build order is at the bottom.
 - First visit shows a "Sign in with Google" button.
 - After signing in, the app asks for the sheet's link or ID once and remembers it on that device.
 - The app only asks Google for access to spreadsheets (`spreadsheets` scope). Nothing is stored anywhere except Google and the browser.
-- When the sign-in expires (about an hour), the app keeps showing the last loaded data and shows a "Reconnect" button. Tapping it signs in again without losing anything.
+- Google's sign-in pass lasts about an hour, and a site without a server can't renew it in the background. So once less than 10 minutes are left (or it has run out), the next tap anywhere renews it as part of that tap: Google's window may flash for a second, without asking anything. A save started by the same tap waits for the new pass instead of failing.
+- If renewing fails or is cancelled, the app keeps showing the last loaded data with a "Reconnect" button, and doesn't try again on its own for two minutes.
 - "Sign out" in the menu removes the token and the saved data from the device.
 
 ## 2. Load and show the data
@@ -50,13 +51,14 @@ Each feature lists what "done" means. Build order is at the bottom.
 
 - A "+" button opens a form with a choice of: Task, Step, Project (new), Goal (new).
 - Task: item (required), due date (with Today, Tomorrow, Next week and No date buttons; No date clears it), category, notes, device. Saved to Planner Log with the category's `Source` (`Task`, `Canvas`, `Email check` or `Calling`) and `Date Added` = today. The category starts on the chip picked in the Tasks view. Editing shows `Source` as text, so any value works.
-- Step: project or goal (picked from a list), phase (suggestions from that project's phases), step (required), details, flag, device. Saved right after that project's last open step.
+- Step: project or goal (picked from a list), phase (a dropdown of that project's phases, plus "No phase" and "New phase…", which asks for a name), step (required), details, flag, device. Saved right after that project's last open step.
 - New project or goal: name (required), first step (required), phase, details, device. A new project gets the next `#`.
 - New rows get an `ID`, and checkboxes and dropdowns work in the sheet.
 
 ## 8. Edit and delete
 
-- Tapping a row's text opens it for editing with the same fields as Add.
+- Tapping a row's text opens it for editing with the same fields as Add. While an add or edit sheet is open, the page behind it doesn't scroll, and closing it returns to the same spot.
+- The project page title is just the name (no `#` number).
 - Rename a whole project or goal from its page (updates every step's name).
 - Delete asks for confirmation, then removes the row from the sheet.
 

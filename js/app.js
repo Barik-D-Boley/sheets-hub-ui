@@ -43,8 +43,29 @@ function startDemo() {
   store.refresh();
 }
 
+// Renew sign-in on the first tap once the token is close to running out, so
+// the hourly Google limit doesn't need a Reconnect. Runs in the capture phase,
+// before the tap's own handler, so a save started by the same tap waits for it.
+let renewFailedAt = 0;
+function renewOnTap() {
+  document.addEventListener('click', () => {
+    if (!store || !auth.isReady() || !auth.needsRenewal() || auth.pendingRenewal()) return;
+    if (Date.now() - renewFailedAt < 2 * 60 * 1000) return; // don't pester after a cancel
+    auth.renew().then(() => {
+      if (store.status.authExpired) {
+        store.status.authExpired = false;
+        store.refresh();
+      }
+    }).catch(() => {
+      renewFailedAt = Date.now();
+      if (!auth.getToken()) store.setStatus({ authExpired: true });
+    });
+  }, true);
+}
+
 function startLive(sheetId) {
-  const backend = new SheetsBackend(sheetId, auth.getToken);
+  const backend = new SheetsBackend(sheetId, () => auth.getToken() || auth.pendingRenewal());
+  renewOnTap();
   mount(backend, { live: true, cacheKey: `hub.cache.${sheetId}` });
   const cached = store.loadCached();
   if (!auth.getToken()) {

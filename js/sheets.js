@@ -23,7 +23,9 @@ export class SheetsBackend {
   }
 
   async request(path, options = {}) {
-    const token = this.getToken();
+    // getToken may return a promise while sign-in is being renewed.
+    let token;
+    try { token = await this.getToken(); } catch { token = null; }
     if (!token) throw new AuthError();
     const res = await fetch(`${API}/${encodeURIComponent(this.id)}${path}`, {
       ...options,
