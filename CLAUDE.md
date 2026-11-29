@@ -27,10 +27,11 @@ A static web app (no build step) that edits the Claude Hub Google Sheet. Read `d
 - `js/ui.js`: rendering and event handling.
 - `js/app.js`: startup.
 - `sw.js`, `manifest.webmanifest`, `icons/`: installable app.
+- `apps-script/`: the calendar reminder script that runs in the owner's Google account (see `docs/NOTIFICATIONS.md`). Not part of the website.
 
 ## Testing
 
-Serve with `python3 -m http.server 8000` and open `http://localhost:8000/?demo=1`. `tests/smoke.mjs` drives demo mode with Playwright and checks every flow against the demo backend: `NODE_PATH=$(npm root -g) node tests/smoke.mjs` (set `SHOTS=<dir>` to save screenshots). `tests/auth.mjs` checks sign-in renewal in live mode against a fake Google sign-in script and a fake Sheets API: `NODE_PATH=$(npm root -g) node tests/auth.mjs`. The demo backend applies the same `batchUpdate` requests the real one sends, so a passing run means the request logic is right; the request shapes themselves were checked once against the real API on a copy of the sheet.
+Serve with `python3 -m http.server 8000` and open `http://localhost:8000/?demo=1`. `tests/smoke.mjs` drives demo mode with Playwright and checks every flow against the demo backend: `NODE_PATH=$(npm root -g) node tests/smoke.mjs` (set `SHOTS=<dir>` to save screenshots). `node tests/calendar.mjs` checks the calendar reminder script against fake Apps Script services. `tests/auth.mjs` checks sign-in renewal in live mode against a fake Google sign-in script and a fake Sheets API: `NODE_PATH=$(npm root -g) node tests/auth.mjs`. The demo backend applies the same `batchUpdate` requests the real one sends, so a passing run means the request logic is right; the request shapes themselves were checked once against the real API on a copy of the sheet.
 
 ## Claude Hub tracking
 
