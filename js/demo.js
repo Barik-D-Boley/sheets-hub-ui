@@ -1,6 +1,6 @@
 // In-memory backend with made-up sample data, for ?demo=1. It applies the same
 // batchUpdate requests the real backend sends, so it exercises the same code.
-import { TABS, ARCHIVED_ON, todaySerial } from './schema.js';
+import { TABS, PRIORITY, ARCHIVED_ON, todaySerial } from './schema.js';
 
 const T = todaySerial();
 
@@ -43,7 +43,16 @@ const TASK_ROWS = [
   t(T - 4, 'Pick up groceries', 'Task', T - 2, true, false, '', '', T - 2, 'T-dm07bg'),
   t(T - 1, 'Set up the backup script on the desktop', 'Task', '', false, false, '', 'Desktop', null, 'T-dm08bh'),
   t(T, 'Book a dentist appointment', 'Task', T + 7, false, false, '', '', null, 'T-dm09bi'),
+  t(T - 1, 'Text the youth leaders about Sunday', 'Calling', T + 1, false, false, '', '', null, 'T-dm11bk'),
   t(T - 100, 'Renew library card', 'Task', T - 95, true, false, '', '', T - 95, 'T-dm10bj'),
+];
+
+// Ranked list. Portfolio website isn't listed, so it sorts after these.
+const PRIORITY_ROWS = [
+  [1, 'Run a half marathon', 'Race is in April'],
+  [2, 'Robot arm controller', ''],
+  [3, 'Learn conversational Spanish', ''],
+  [4, 'Budget tracker', 'Nice to have'],
 ];
 
 export class DemoBackend {
@@ -54,8 +63,9 @@ export class DemoBackend {
       1: [TASK_HEADER, ...TASK_ROWS.map((r) => [...r])],
       2: [[...PROJECT_HEADER, ARCHIVED_ON]],
       3: [[...TASK_HEADER, ARCHIVED_ON]],
+      4: [['Priority', 'Project or goal', 'Notes'], ...PRIORITY_ROWS.map((r) => [...r])],
     };
-    this.ids = { [TABS.projects.title]: 0, [TABS.tasks.title]: 1, [TABS.projects.archive]: 2, [TABS.tasks.archive]: 3 };
+    this.ids = { [TABS.projects.title]: 0, [TABS.tasks.title]: 1, [TABS.projects.archive]: 2, [TABS.tasks.archive]: 3, [PRIORITY.title]: 4 };
     this.log = [];
   }
 
@@ -75,7 +85,13 @@ export class DemoBackend {
         projects: { sheetId: 2, header: [...this.grids[2][0]] },
         tasks: { sheetId: 3, header: [...this.grids[3][0]] },
       },
+      priority: this.tab(4),
     };
+  }
+
+  async getPriority() {
+    await this.delay();
+    return this.tab(4);
   }
 
   async getTab(key) {

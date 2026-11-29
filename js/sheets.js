@@ -1,5 +1,5 @@
 // Google Sheets backend. Reads with values.get/batchGet, writes with batchUpdate.
-import { TABS } from './schema.js';
+import { TABS, PRIORITY } from './schema.js';
 
 const API = 'https://sheets.googleapis.com/v4/spreadsheets';
 
@@ -64,7 +64,8 @@ export class SheetsBackend {
       titles.push(rangeFor(t.title));
     }
     const archiveTitles = Object.keys(TABS).map((k) => TABS[k].archive).filter((t) => this.sheetId(t) !== undefined);
-    const ranges = [...titles, ...archiveTitles.map((t) => rangeFor(t, '1:1'))];
+    const hasPriority = this.sheetId(PRIORITY.title) !== undefined;
+    const ranges = [...titles, ...archiveTitles.map((t) => rangeFor(t, '1:1')), ...(hasPriority ? [rangeFor(PRIORITY.title)] : [])];
     const qs = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
     const data = await this.request(`/values:batchGet?${qs}&majorDimension=ROWS&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
     const vr = data.valueRanges || [];
@@ -78,6 +79,12 @@ export class SheetsBackend {
       const j = archiveTitles.indexOf(title);
       out.archives[key] = j < 0 ? null : { sheetId: this.sheetId(title), header: vr[titles.length + j]?.values?.[0] || [] };
     });
+    if (hasPriority) {
+      const values = vr[titles.length + archiveTitles.length]?.values || [];
+      out.priority = { sheetId: this.sheetId(PRIORITY.title), header: values[0] || [], rows: values.slice(1) };
+    } else {
+      out.priority = null;
+    }
     return out;
   }
 
@@ -85,6 +92,16 @@ export class SheetsBackend {
   async getTab(key) {
     if (!this.meta) await this.loadMeta();
     const title = TABS[key].title;
+    const data = await this.request(`/values/${encodeURIComponent(rangeFor(title))}?majorDimension=ROWS&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
+    const values = data.values || [];
+    return { sheetId: this.sheetId(title), header: values[0] || [], rows: values.slice(1) };
+  }
+
+  // Fresh read of Project Priority, or null if the sheet has no such tab.
+  async getPriority() {
+    await this.loadMeta();
+    const title = PRIORITY.title;
+    if (this.sheetId(title) === undefined) return null;
     const data = await this.request(`/values/${encodeURIComponent(rangeFor(title))}?majorDimension=ROWS&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
     const values = data.values || [];
     return { sheetId: this.sheetId(title), header: values[0] || [], rows: values.slice(1) };

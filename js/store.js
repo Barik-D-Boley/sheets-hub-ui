@@ -1,7 +1,7 @@
 // App state and every action. Each write re-reads the tab, finds rows by ID,
 // then sends one atomic batchUpdate. Local state updates first so the UI is instant.
 import {
-  TABS, ARCHIVED_ON, mapColumns, rowToItem, isBlankItem, toCell, newId, todaySerial,
+  TABS, PRIORITY, ARCHIVED_ON, mapColumns, mapFields, rowToItem, isBlankItem, toCell, rawCell, newId, todaySerial,
 } from './schema.js';
 import { ARCHIVE_AFTER_DAYS } from './config.js';
 import { AuthError } from './sheets.js';
@@ -23,6 +23,8 @@ export class Store {
     this.cacheKey = cacheKey;
     this.persist = persist;
     this.items = { projects: [], tasks: [] };
+    // Names from Project Priority, best first. null when the tab is missing.
+    this.priority = null;
     this.title = '';
     this.loadedAt = 0;
     this.status = { loading: false, saving: 0, error: null, authExpired: false, schemaError: null };
@@ -74,6 +76,61 @@ export class Store {
     if (problems.length) throw new SchemaError(problems.join('. ') + '.');
     this.items = items;
     this.title = data.title || '';
+    this.priority = parsePriority(data.priority);
+  }
+
+  // Every project and goal name, best first: the Project Priority order, then
+  // anything not listed there in sheet order.
+  ranking() {
+    const names = [];
+    const seen = new Set();
+    for (const n of this.priority || []) if (!seen.has(n)) { seen.add(n); names.push(n); }
+    const existing = new Set(this.items.projects.map((i) => i.name));
+    const ranked = names.filter((n) => existing.has(n));
+    for (const i of this.items.projects) if (i.name && !seen.has(i.name)) { seen.add(i.name); ranked.push(i.name); }
+    return ranked;
+  }
+
+  // Saves a new order. `names` is every project and goal, best first. Rows in
+  // Project Priority are moved whole (every column), so notes stay with their
+  // project, and rows Claude added in the meantime are kept, after these.
+  reorder(names) {
+    return this.mutate(
+      () => {
+        const listed = new Set(this.priority || []);
+        // Locally the list becomes exactly the new order, plus names only the tab knows.
+        this.priority = [...names, ...[...listed].filter((n) => !names.includes(n))];
+      },
+      async () => {
+        const tab = await this.backend.getPriority();
+        if (!tab) throw new Error('The sheet has no "Project Priority" tab, so the order can\'t be saved.');
+        const { cols, missing } = mapFields(PRIORITY.fields, tab.header);
+        if (missing.length) throw new SchemaError(`"${PRIORITY.title}" is missing: ${missing.join(', ')}.`);
+        const width = Math.max(tab.header.length, ...tab.rows.map((r) => r.length), ...Object.values(cols).map((c) => c + 1));
+        const rows = tab.rows.map((r) => [...r]);
+        const nameOf = (r) => String(r[cols.name] ?? '').trim();
+        const used = new Set();
+        const ordered = [];
+        for (const n of names) {
+          const i = rows.findIndex((r, j) => !used.has(j) && nameOf(r) === n);
+          if (i >= 0) { used.add(i); ordered.push(rows[i]); continue; }
+          const fresh = Array.from({ length: width }, () => '');
+          fresh[cols.name] = n;
+          ordered.push(fresh);
+        }
+        // Rows not in `names` (added elsewhere, or blank) keep their relative order at the end.
+        rows.forEach((r, j) => { if (!used.has(j)) ordered.push(r); });
+        let rank = 0;
+        const values = ordered.map((r) => {
+          const out = Array.from({ length: width }, (_, c) => r[c] ?? '');
+          if (nameOf(out)) out[cols.rank] = ++rank;
+          return { values: out.map(rawCell) };
+        });
+        await this.backend.batchUpdate([
+          { updateCells: { start: { sheetId: tab.sheetId, rowIndex: 1, columnIndex: 0 }, rows: values, fields: 'userEnteredValue' } },
+        ]);
+      },
+    );
   }
 
   async refresh({ maintenance = true } = {}) {
@@ -125,6 +182,7 @@ export class Store {
   // Applies a local change, then the remote one. Rolls back if the remote write fails.
   async mutate(localChange, remote) {
     const snapshot = JSON.stringify(this.items);
+    const prioritySnapshot = this.priority && [...this.priority];
     localChange();
     this.emit();
     try {
@@ -133,6 +191,7 @@ export class Store {
       return true;
     } catch (e) {
       this.items = JSON.parse(snapshot);
+      this.priority = prioritySnapshot;
       this.handleError(e);
       if (!(e instanceof AuthError)) this.scheduleRefresh();
       return false;
@@ -313,7 +372,10 @@ export class Store {
   renameGroup(name, type, newName, newNum) {
     const targets = this.items.projects.filter((i) => i.name === name && i.type === type);
     return this.mutate(
-      () => targets.forEach((i) => { i.name = newName; if (newNum !== undefined) i.num = newNum; }),
+      () => {
+        targets.forEach((i) => { i.name = newName; if (newNum !== undefined) i.num = newNum; });
+        if (this.priority) this.priority = this.priority.map((n) => (n === name ? newName : n));
+      },
       async () => {
         const tab = await this.fresh('projects');
         const reqs = [];
@@ -325,6 +387,19 @@ export class Store {
           }
         });
         await this.backend.batchUpdate(reqs);
+        // Keep the project's place in Project Priority.
+        if (newName === name) return;
+        const pr = await this.backend.getPriority();
+        if (!pr) return;
+        const { cols } = mapFields(PRIORITY.fields, pr.header);
+        if (cols.name === undefined) return;
+        const renames = [];
+        pr.rows.forEach((row, i) => {
+          if (String(row[cols.name] ?? '').trim() === name) {
+            renames.push({ updateCells: { start: { sheetId: pr.sheetId, rowIndex: i + 1, columnIndex: cols.name }, rows: [{ values: [toCell('text', newName)] }], fields: 'userEnteredValue' } });
+          }
+        });
+        await this.backend.batchUpdate(renames);
       },
     );
   }
@@ -427,4 +502,16 @@ export class Store {
     ]);
     return true;
   }
+}
+
+// Names from Project Priority, sorted by Priority, then by row.
+function parsePriority(tab) {
+  if (!tab) return null;
+  const { cols, missing } = mapFields(PRIORITY.fields, tab.header);
+  if (missing.length) return null;
+  return tab.rows
+    .map((r, i) => ({ name: String(r[cols.name] ?? '').trim(), rank: typeof r[cols.rank] === 'number' ? r[cols.rank] : Number(r[cols.rank]) || Infinity, i }))
+    .filter((x) => x.name)
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map((x) => x.name);
 }

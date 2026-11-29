@@ -20,14 +20,17 @@ Each feature lists what "done" means. Build order is at the bottom.
 ## 3. Tasks view
 
 - Lists Planner Log rows that are neither Done nor Skip.
-- Groups them into Overdue, Today, Upcoming and No due date. Upcoming is sorted by due date.
-- Each row shows the item, the due date, the source (unless it's `Task`), a device label and a notes preview.
+- Category chips at the top: All, Personal, Homework, Email, Calling (see [SHEET.md](SHEET.md#categories)), each with its count. Each device remembers the last one picked.
+- Groups the list into Overdue, No due date, Today and Upcoming, in that order, so tasks without a date don't sink to the bottom. Overdue and Upcoming are sorted by due date.
+- Each row has a colored edge and a category label (Email rows show their exact Source, like "Email follow-up"), plus the due date, a device label and a notes preview.
 
 ## 4. Projects and Goals views
 
-- Projects lists each project (Type `Project`) with its number, open-step count and a progress bar. Goals does the same for Type `Goal`.
-- Tapping a project opens its steps grouped by phase, in sheet order. Open steps come first; finished steps are collapsed under "Show finished".
-- Projects with no open steps (after filtering) go in a "Finished" section at the bottom.
+- Projects (Type `Project`) and Goals (Type `Goal`) are each one long checklist: every project in priority order, with all its open steps under its name. Nothing needs to be opened to see a step.
+- Inside a project, each phase is a label and its steps are indented under it; steps without a phase sit at the top level. Order is the sheet's.
+- Each project heading shows its place in the ranking and done/total steps. Tapping it opens the project page: steps by phase, "Add step", "Rename" and "Show finished".
+- **Reorder** opens a list of every project and goal (one shared ranking, goals labeled) with drag handles. Arrow keys move a focused handle. Saving writes the order to Project Priority, so Claude sees it too (see [SHEET.md](SHEET.md#project-priority)).
+- Projects with no open steps (after filtering) go in a collapsed "Finished" section at the bottom.
 - Flags show as labels. `IMPORTANT` and `CRITICAL` stand out.
 
 ## 5. Check off and undo
@@ -46,7 +49,7 @@ Each feature lists what "done" means. Build order is at the bottom.
 ## 7. Add
 
 - A "+" button opens a form with a choice of: Task, Step, Project (new), Goal (new).
-- Task: item (required), due date, notes, device. Saved to Planner Log with `Source` = `Task` and `Date Added` = today.
+- Task: item (required), due date, category, notes, device. Saved to Planner Log with the category's `Source` (`Task`, `Canvas`, `Email check` or `Calling`) and `Date Added` = today. The category starts on the chip picked in the Tasks view. Editing shows `Source` as text, so any value works.
 - Step: project or goal (picked from a list), phase (suggestions from that project's phases), step (required), details, flag, device. Saved right after that project's last open step.
 - New project or goal: name (required), first step (required), phase, details, device. A new project gets the next `#`.
 - New rows get an `ID`, and checkboxes and dropdowns work in the sheet.

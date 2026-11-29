@@ -1,6 +1,6 @@
 # Sheet layout
 
-The app reads and writes two tabs and moves old rows into two archive tabs. It finds columns by their header text in row 1, so column order doesn't matter, but **the header names must stay exactly as written here**.
+The app reads and writes two tabs, keeps the project ranking in a third, and moves old rows into two archive tabs. It finds columns by their header text in row 1, so column order doesn't matter, but **the header names must stay exactly as written here**.
 
 ## Projects
 
@@ -36,6 +36,32 @@ One-off tasks: homework, emails, errands.
 | `Device` | blank, `Computer` or `Desktop` | |
 | `Done on` | date or blank | Set when `Done` or `Skip` is checked. |
 | `ID` | `T-` + 6 letters/digits | Hidden column. |
+
+## Project Priority
+
+One ranking of all projects and goals, shared by the app and Claude. Optional: without this tab the app shows projects in sheet order and can't save a new order.
+
+| Column | Values | Notes |
+|---|---|---|
+| `Priority` | number | 1 is what to finish first. The app writes 1, 2, 3, … in row order when you reorder. |
+| `Project or goal` | text | Matches `Project or goal` in Projects. |
+| `Notes` | text or blank | Stays with its project when rows move. |
+
+- The app sorts by `Priority`, then by row, so ties (like several rows at `1`) keep their row order.
+- Reordering rewrites the tab's rows in the new order, moving every column together. Rows the app doesn't know about (for example, one Claude just added) are kept after the others.
+- Projects and goals that aren't listed show after the listed ones; the first reorder adds them to the tab.
+- Renaming a project in the app renames it here too.
+
+## Categories
+
+The Tasks tab groups Planner Log rows by `Source`:
+
+| Category | Source |
+|---|---|
+| Homework | `Canvas` |
+| Email | anything starting with `Email` |
+| Calling | `Calling` |
+| Personal | everything else, including `Task` |
 
 ## Device
 
