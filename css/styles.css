@@ -202,6 +202,12 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .chip.cat-email { background: var(--cat-email-soft); color: var(--cat-email); }
 .chip.cat-calling { background: var(--cat-calling-soft); color: var(--cat-calling); }
 
+/* ---- Who's next */
+.chip.who-claude { background: var(--accent-soft); color: var(--accent); }
+.chip.who-review { background: var(--cat-homework-soft); color: var(--cat-homework); }
+.chip.who-waiting { background: var(--surface-2); color: var(--text-2); }
+details.waiting { margin-top: 8px; }
+
 /* ---- Projects and goals as one long checklist */
 .list-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 4px 6px; }
 .proj { margin: 0 0 14px; }

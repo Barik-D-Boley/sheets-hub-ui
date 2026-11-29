@@ -39,11 +39,11 @@ Barik tracks his tasks in the Google Sheet **Claude Hub** (spreadsheet ID `1VGFa
 
 - **At the start of a session,** read this project's rows so you know what's open.
 - **When your work finishes a task,** update its row before you end your turn:
-  - `Done` → TRUE
-  - `Done on` → today's date, `YYYY-MM-DD` (America/Denver)
-  - `Details` → a short note on what was done (add the PR link if there is one)
+  - If Barik still needs to check it (an unmerged pull request, anything he hasn't seen): `Who` → `Review`, `Details` → what was done and the PR link. Leave `Done` unchecked.
+  - If he has already approved it in the session (for example, he asked you to merge): `Done` → TRUE, `Done on` → today's date, `YYYY-MM-DD` (America/Denver), `Who` → blank, `Details` → a short note with the PR link.
 - **Partial progress:** add a note to `Details`, but leave `Done` unchecked.
-- **A follow-up Barik has to do himself** (run something on his desktop, review a branch, a step only he can do): add a new row with the same `#`, `Project or goal` and `Type`, `Done` FALSE, the right `Device` (blank = phone, `Computer`, or `Desktop` for SolidWorks/NX/ParaView/Cubit/MOOSE), and a new unique `ID` (`P-` plus 6 lowercase letters/digits).
+- **`Who` says who acts next:** blank = Barik, `Claude` = Claude can do it, `Review` = Claude did it and Barik checks it, `Waiting` = blocked on someone else. Rows marked `Claude` are a queue: when asked to work on them, ask your questions first, then do them.
+- **A follow-up Barik has to do himself** (run something on his desktop, a step only he can do): add a new row with the same `#`, `Project or goal` and `Type`, `Done` FALSE, `Who` blank, the right `Device` (blank = phone, `Computer`, or `Desktop` for SolidWorks/NX/ParaView/Cubit/MOOSE), and a new unique `ID` (`P-` plus 6 lowercase letters/digits).
 - Find columns by header name and rows by `ID`, never by position. Re-read the sheet right before writing, because Barik and other agents edit it too.
 - Don't delete, reorder or rename rows. Don't touch other projects' rows, other tabs, or the archive tabs.
 - If the Sheets connector isn't available, say so at the end of your reply and list which row IDs should be updated and how.

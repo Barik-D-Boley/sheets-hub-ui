@@ -1,7 +1,7 @@
 // App state and every action. Each write re-reads the tab, finds rows by ID,
 // then sends one atomic batchUpdate. Local state updates first so the UI is instant.
 import {
-  TABS, PRIORITY, ARCHIVED_ON, mapColumns, mapFields, rowToItem, isBlankItem, toCell, rawCell, newId, todaySerial,
+  TABS, PRIORITY, ARCHIVED_ON, WHO_VALUES, mapColumns, mapFields, rowToItem, isBlankItem, toCell, rawCell, newId, todaySerial,
 } from './schema.js';
 import { ARCHIVE_AFTER_DAYS } from './config.js';
 import { AuthError } from './sheets.js';
@@ -87,6 +87,11 @@ export class Store {
     const sheet = new Map(names.map((n, i) => [n, i]));
     const at = (n) => (pos.has(n) ? pos.get(n) : Infinity);
     return names.sort((a, b) => at(a) - at(b) || sheet.get(a) - sheet.get(b));
+  }
+
+  // Whether the sheet has a column for this field (optional ones like Who).
+  hasColumn(key, field) {
+    return this.data?.tabs?.[key]?.cols?.[field] !== undefined;
   }
 
   // Projects or goals with at least one open step (on any device).
@@ -255,6 +260,8 @@ export class Store {
       if (col === undefined) continue;
       if (def.type === 'bool') {
         reqs.push({ setDataValidation: { range: range(col), rule: { condition: { type: 'BOOLEAN' } } } });
+      } else if (field === 'who') {
+        reqs.push({ setDataValidation: { range: range(col), rule: { condition: { type: 'ONE_OF_LIST', values: WHO_VALUES.map((v) => ({ userEnteredValue: v })) }, strict: true, showCustomUi: true } } });
       } else if (field === 'device') {
         reqs.push({ setDataValidation: { range: range(col), rule: { condition: { type: 'ONE_OF_LIST', values: [{ userEnteredValue: 'Computer' }, { userEnteredValue: 'Desktop' }] }, strict: true, showCustomUi: true } } });
       } else if (def.type === 'date' && def.format) {

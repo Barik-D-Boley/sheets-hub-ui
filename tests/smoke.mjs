@@ -43,7 +43,7 @@ const grid = (id) => page.evaluate((i) => window.hub.store.backend.grids[i], id)
 const settle = () => page.waitForFunction(() => window.hub && !window.hub.store.status.loading && window.hub.store.status.saving === 0, null, { timeout: 5000 }).then(() => page.waitForTimeout(1800));
 
 await page.goto(base + '?demo=1#/tasks');
-await page.evaluate(() => localStorage.setItem('hub.device', 'all'));
+await page.evaluate(() => localStorage.setItem('hub.who', 'all'));
 await page.reload();
 await settle();
 
@@ -54,7 +54,8 @@ check(!tasksGrid.some((r) => r[9] === 'T-dm10bj'), 'old task removed from Planne
 check(taskArchive.some((r) => r[9] === 'T-dm10bj'), 'old task written to Planner Log Archive');
 check((await grid(2)).some((r) => r[10] === 'P-dm10aj'), 'old step written to Projects Archive');
 check(!(await grid(0)).some((r) => r[10] === 'P-dm10aj'), 'old step removed from Projects');
-check((await grid(2)).find((r) => r[10] === 'P-dm10aj')?.[11] > 40000, 'Archived on is a date');
+const pa = await grid(2);
+check(pa.find((r) => r[10] === 'P-dm10aj')?.[pa[0].indexOf('Archived on')] > 40000, 'Archived on is a date');
 
 // Tasks view
 check(await page.locator('.section-head.is-overdue').count() === 1, 'overdue section shows');
@@ -92,18 +93,45 @@ await settle();
 row = (await grid(1)).find((r) => r[9] === 'T-dm01ba');
 check(row[4] === false && row[8] === '', 'uncheck clears Done and Done on');
 
-// Device filter
+// Who's next filter
 await page.goto(base + '?demo=1#/tasks');
 await settle();
-await page.locator('[data-device="phone"]').click();
-check(await page.locator('text=Calculus quiz 4').count() === 0, 'phone filter hides Computer task');
-check(await page.locator('text=Reading: chapter 9').count() === 1, 'phone filter keeps phone task');
-await page.locator('[data-device="laptop"]').click();
-check(await page.locator('text=Set up the backup script on the desktop').count() === 0, 'laptop filter hides Desktop task');
-await page.locator('[data-device="desktop"]').click();
-check(await page.locator('text=Set up the backup script on the desktop').count() === 1, 'desktop filter shows Desktop task');
-check(await page.locator('text=Reading: chapter 9').count() === 0, 'desktop filter hides phone task');
-await page.locator('[data-device="all"]').click();
+const mainRows = () => page.locator('.section .row-title').allTextContents();
+check((await page.locator('#who-switch button').allTextContents()).join('|') === 'All|Claude|Review|Me', 'filter is All, Claude, Review, Me');
+check((await mainRows()).includes('Reply to the club advisor about the meeting time')
+  && await page.locator('.row', { hasText: 'Reply to the club advisor' }).locator('.chip.who-claude').count() === 1, 'All shows Claude rows with a Claude tag');
+check(!(await mainRows()).includes('Text the youth leaders about Sunday')
+  && await page.locator('details.waiting', { hasText: 'Waiting on others (1)' }).count() === 1, 'waiting rows sit in a collapsed Waiting section');
+check(await page.locator('.row', { hasText: 'Calculus quiz 4' }).locator('.chip', { hasText: 'Computer' }).count() === 1, 'device shows as a tag');
+await page.locator('[data-who="claude"]').click();
+check((await mainRows()).join('|') === 'Reply to the club advisor about the meeting time', 'Claude shows only Claude rows');
+check(await page.locator('details.waiting').count() === 0, 'Claude hides the Waiting section');
+await page.locator('[data-who="me"]').click();
+check((await mainRows()).includes('Reading: chapter 9') && !(await mainRows()).includes('Reply to the club advisor about the meeting time'), 'Me shows only my rows');
+check(await page.locator('details.waiting').count() === 1, 'Me keeps the Waiting section');
+await page.goto(base + '?demo=1#/projects');
+await settle();
+await page.locator('[data-who="review"]').click();
+check((await page.locator('.proj .row-title').allTextContents()).join('|') === 'Add a monthly summary chart', 'Review shows only rows to review');
+await page.locator('[data-who="all"]').click();
+await page.goto(base + '?demo=1#/goals');
+await settle();
+check(await page.locator('details.waiting', { hasText: 'Waiting on others (1)' }).locator('.chip', { hasText: 'Run a half marathon' }).count() === 1, 'waiting steps show their project');
+
+// Give a task to Claude, then take it back
+await page.goto(base + '?demo=1#/tasks');
+await settle();
+await page.locator('.row-main', { hasText: 'Reading: chapter 9' }).click();
+await page.selectOption('select[name="who"]', 'Claude');
+await page.locator('button[value="save"]').click();
+await settle();
+check((await grid(1)).find((r) => r[9] === 'T-dm03bc')[10] === 'Claude', 'Give to Claude writes Who');
+await page.locator('.row-main', { hasText: 'Reading: chapter 9' }).click();
+check((await page.inputValue('select[name="who"]')) === 'Claude', 'edit form shows Who');
+await page.selectOption('select[name="who"]', '');
+await page.locator('button[value="save"]').click();
+await settle();
+check((await grid(1)).find((r) => r[9] === 'T-dm03bc')[10] === '', 'back to Me clears Who');
 
 // Add a task
 await page.locator('#fab').click();
@@ -116,7 +144,7 @@ check(added && /^T-[a-z0-9]{6}$/.test(added[9]) && added[2] === 'Task' && added[
 check(await page.locator('text=Email the lab TA').count() === 1, 'added task shows');
 
 // Due dates: quick buttons, and "No date" clears one
-check((await page.locator('#device-switch button').first().getAttribute('data-device')) === 'all', 'All is first in the device switch');
+check((await page.locator('#who-switch button').first().getAttribute('data-who')) === 'all', 'All is first in the filter');
 await page.locator('.row-main', { hasText: 'Book a dentist appointment' }).click();
 const dueBox = await page.locator('input[name="due"]').boundingBox();
 const srcBox = await page.locator('input[name="source"]').boundingBox();

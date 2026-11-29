@@ -4,11 +4,14 @@ import { TABS, PRIORITY, ARCHIVED_ON, todaySerial } from './schema.js';
 
 const T = todaySerial();
 
-const PROJECT_HEADER = ['#', 'Project or goal', 'Type', 'Phase', 'Task', 'Flag', 'Done', 'Details', 'Device', 'Done on', 'ID'];
-const TASK_HEADER = ['Date Added', 'Item', 'Source', 'Due', 'Done', 'Skip', 'Notes', 'Device', 'Done on', 'ID'];
+const PROJECT_HEADER = ['#', 'Project or goal', 'Type', 'Phase', 'Task', 'Flag', 'Done', 'Details', 'Device', 'Done on', 'ID', 'Who'];
+const TASK_HEADER = ['Date Added', 'Item', 'Source', 'Due', 'Done', 'Skip', 'Notes', 'Device', 'Done on', 'ID', 'Who'];
+
+// Who's next on a few demo rows (blank means me).
+const WHO = { 'P-dm06af': 'Claude', 'P-dm08ah': 'Review', 'P-dm13am': 'Waiting', 'T-dm05be': 'Claude', 'T-dm11bk': 'Waiting' };
 
 function p(num, name, type, phase, task, flag, done, details, device, doneOn, id) {
-  return [num, name, type, phase, task, flag, done, details, device, doneOn ?? '', id];
+  return [num, name, type, phase, task, flag, done, details, device, doneOn ?? '', id, WHO[id] || ''];
 }
 
 const PROJECT_ROWS = [
@@ -30,7 +33,7 @@ const PROJECT_ROWS = [
 ];
 
 function t(added, item, source, due, done, skip, notes, device, doneOn, id) {
-  return [added, item, source, due ?? '', done, skip, notes, device, doneOn ?? '', id];
+  return [added, item, source, due ?? '', done, skip, notes, device, doneOn ?? '', id, WHO[id] || ''];
 }
 
 const TASK_ROWS = [
