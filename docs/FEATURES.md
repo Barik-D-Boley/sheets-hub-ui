@@ -41,18 +41,20 @@ Each feature lists what "done" means. Build order is at the bottom.
 - An "Undo" toast appears for a few seconds after checking something off.
 - The Done view lists everything finished in the last 7 days, newest first, grouped by day. Unchecking clears `Done`, `Skip` and `Done on`.
 
-## 6. Device filter
+## 6. Who's next filter
 
-- All / Phone / Laptop / Desktop, as described in [SHEET.md](SHEET.md).
-- Each device remembers its own choice. The first-time default is Phone on phones and All elsewhere.
+- **All · Claude · Review · Me**, from the `Who` column (see [SHEET.md](SHEET.md#who)). Each device remembers its choice; the default is All.
 - The filter applies to every view, including counts and progress.
+- `Waiting` rows (blocked on someone else) are in a collapsed "Waiting on others" section under All and Me, labeled with their project.
+- Rows show a Claude, Review or Waiting tag, and a Computer or Desktop tag for where Barik's part can be done.
+- Add and Edit have a "Who's next?" field (Me, Claude, Review, Waiting), so giving a row to Claude, or taking it back after review, is one change. It only appears once the sheet has a `Who` column.
 
 ## 7. Add
 
 - A "+" button opens a form with a choice of: Task, Step, Project (new), Goal (new).
-- Task: item (required), due date (with Today, Tomorrow, Next week and No date buttons; No date clears it), category, notes, device. Saved to Planner Log with the category's `Source` (`Task`, `Canvas`, `Email check` or `Calling`) and `Date Added` = today. The category starts on the chip picked in the Tasks view. Editing shows `Source` as text, so any value works.
-- Step: project or goal (picked from a list), phase (a dropdown of that project's phases, plus "No phase" and "New phase…", which asks for a name), step (required), details, flag, device. Saved right after that project's last open step.
-- New project or goal: name (required), first step (required), phase, details, device. A new project gets the next `#`.
+- Task: item (required), due date (with Today, Tomorrow, Next week and No date buttons; No date clears it), category, notes, who's next, device. Saved to Planner Log with the category's `Source` (`Task`, `Canvas`, `Email check` or `Calling`) and `Date Added` = today. The category starts on the chip picked in the Tasks view. Editing shows `Source` as text, so any value works.
+- Step: project or goal (picked from a list), phase (a dropdown of that project's phases, plus "No phase" and "New phase…", which asks for a name), step (required), details, flag, who's next, device. Saved right after that project's last open step.
+- New project or goal: name (required), first step (required), phase, details, who's next, device. A new project gets the next `#`.
 - New rows get an `ID`, and checkboxes and dropdowns work in the sheet.
 
 ## 8. Edit and delete
@@ -81,7 +83,7 @@ Each feature lists what "done" means. Build order is at the bottom.
 1. Planning docs (this file, README, SHEET, SETUP, CLAUDE.md).
 2. Data layer: header mapping, row parsing, ID lookup, Sheets API calls, demo backend.
 3. Sign in and sheet setup screen.
-4. Tasks, Projects, Goals and Done views with the device filter.
+4. Tasks, Projects, Goals and Done views with the filter.
 5. Check off, undo, add, edit, delete.
 6. Archive and repairs on load.
 7. Manifest, icons, service worker.

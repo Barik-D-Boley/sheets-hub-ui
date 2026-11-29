@@ -1,5 +1,5 @@
 // Rendering and event handling.
-import { todaySerial, serialToDate, serialToISO, isoToSerial, deviceAllowed, categoryOf, phaseLabel, CATEGORIES, CATEGORY_LABEL, CATEGORY_SOURCE } from './schema.js';
+import { todaySerial, serialToDate, serialToISO, isoToSerial, whoOf, whoAllowed, WHO_MODES, categoryOf, phaseLabel, CATEGORIES, CATEGORY_LABEL, CATEGORY_SOURCE } from './schema.js';
 import { RECENT_DONE_DAYS } from './config.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -24,16 +24,10 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-const DEVICE_KEY = 'hub.device';
+const WHO_KEY = 'hub.who';
 const TASK_CAT_KEY = 'hub.taskCat';
-const MODES = ['phone', 'laptop', 'desktop', 'all'];
-const MODE_LABEL = { phone: 'Phone', laptop: 'Laptop', desktop: 'Desktop', all: 'All' };
-
-function defaultMode() {
-  const touch = window.matchMedia?.('(pointer: coarse)').matches;
-  const small = window.innerWidth < 700;
-  return touch && small ? 'phone' : 'all';
-}
+const MODE_LABEL = { all: 'All', claude: 'Claude', review: 'Review', me: 'Me' };
+const WHO_LABEL = { claude: 'Claude', review: 'Review', waiting: 'Waiting' };
 
 // ---- Date labels
 
@@ -96,9 +90,10 @@ export class UI {
   constructor(store, ctx) {
     this.store = store;
     this.ctx = ctx; // { live, signIn, signOut, changeSheet, exitDemo, sheetUrl }
+    // Who filter: all, claude, review or me.
     this.mode = (() => {
-      try { const m = localStorage.getItem(DEVICE_KEY); if (MODES.includes(m)) return m; } catch { /* ignore */ }
-      return defaultMode();
+      try { const m = localStorage.getItem(WHO_KEY); if (WHO_MODES.includes(m)) return m; } catch { /* ignore */ }
+      return 'all';
     })();
     this.taskCat = (() => {
       try { const c = localStorage.getItem(TASK_CAT_KEY); if (CATEGORIES.includes(c)) return c; } catch { /* ignore */ }
@@ -116,11 +111,11 @@ export class UI {
 
   bind() {
     window.addEventListener('hashchange', () => { this.render(); window.scrollTo(0, 0); });
-    $('#device-switch').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-device]');
+    $('#who-switch').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-who]');
       if (!b) return;
-      this.mode = b.dataset.device;
-      try { localStorage.setItem(DEVICE_KEY, this.mode); } catch { /* ignore */ }
+      this.mode = b.dataset.who;
+      try { localStorage.setItem(WHO_KEY, this.mode); } catch { /* ignore */ }
       this.render();
     });
     $('#refresh').addEventListener('click', () => this.store.refresh());
@@ -159,7 +154,20 @@ export class UI {
   }
 
   visible(item) {
-    return deviceAllowed(item.device, this.mode);
+    return whoAllowed(item.who, this.mode);
+  }
+
+  // Open rows waiting on someone else. Shown (collapsed) under All and Me.
+  waiting(items) {
+    if (this.mode !== 'all' && this.mode !== 'me') return [];
+    return items.filter((i) => !i.finished && whoOf(i.who) === 'waiting');
+  }
+
+  waitingSection(items, key, { context = false } = {}) {
+    if (!items.length) return '';
+    return `<details class="finished waiting" data-key="wait-${esc(key)}"><summary>${ICON.chevron}Waiting on others (${items.length})</summary><ul class="list">${
+      items.map((i) => this.rowHtml(i, { context: context && i.kind === 'projects' ? i.name : '' })).join('')
+    }</ul></details>`;
   }
 
   // ---- Render
@@ -167,7 +175,7 @@ export class UI {
   render() {
     document.body.classList.remove('is-setup');
     const r = this.route();
-    for (const b of document.querySelectorAll('[data-device]')) b.setAttribute('aria-checked', String(b.dataset.device === this.mode));
+    for (const b of document.querySelectorAll('[data-who]')) b.setAttribute('aria-checked', String(b.dataset.who === this.mode));
     const tab = r.view === 'group' ? (r.type === 'Goal' ? 'goals' : 'projects') : r.view;
     for (const a of document.querySelectorAll('.tabbar a')) {
       if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -271,6 +279,8 @@ export class UI {
       sub = item.details;
     }
     if (context) chips.unshift(`<span class="chip">${esc(context)}</span>`);
+    const who = whoOf(item.who);
+    if (who !== 'me') chips.unshift(`<span class="chip who who-${who}">${esc(WHO_LABEL[who])}</span>`);
     const dev = (item.device || '').toLowerCase();
     if (dev === 'computer') chips.push(`<span class="chip">${ICON.laptop}Computer</span>`);
     else if (dev === 'desktop') chips.push(`<span class="chip">${ICON.desktop}Desktop</span>`);
@@ -300,7 +310,7 @@ export class UI {
 
   hiddenNote(count, what) {
     if (!count || this.mode === 'all') return '';
-    return `<p class="note">${count} ${what}${count === 1 ? ' is' : 's are'} hidden by the ${MODE_LABEL[this.mode]} filter.</p>`;
+    return `<p class="note">${count} more ${what}${count === 1 ? '' : 's'} outside the ${MODE_LABEL[this.mode]} filter.</p>`;
   }
 
   // ---- Views
@@ -320,9 +330,11 @@ export class UI {
       return `<button type="button" class="cat-chip${c === 'all' ? '' : ` cat-${c}`}" data-action="task-cat" data-cat="${c}" aria-pressed="${c === this.taskCat}">${esc(c === 'all' ? 'All' : CATEGORY_LABEL[c])}<span class="n">${n}</span></button>`;
     }).join('');
     let html = `<div class="cat-chips" role="group" aria-label="Category">${chips}</div>`;
+    const waiting = this.waiting(inCat);
+    const hidden = inCat.length - shown.length - waiting.length;
     if (!shown.length) {
       const what = this.taskCat === 'all' ? 'open tasks' : `open ${CATEGORY_LABEL[this.taskCat].toLowerCase()} tasks`;
-      return `${html}<div class="empty"><strong>All clear</strong>No ${what}${this.mode === 'all' ? '' : ' for this device'}.</div>${this.hiddenNote(inCat.length, 'task')}`;
+      return `${html}<div class="empty"><strong>All clear</strong>No ${what}${this.mode === 'all' ? '' : ` for ${MODE_LABEL[this.mode]}`}.</div>${this.waitingSection(waiting, 'tasks')}${this.hiddenNote(hidden, 'task')}`;
     }
     // No-date tasks sit right under Overdue so they don't sink to the bottom.
     html += [
@@ -330,7 +342,8 @@ export class UI {
       this.section('No due date', noDate),
       this.section('Today', dueToday),
       this.section('Upcoming', upcoming),
-      this.hiddenNote(inCat.length - shown.length, 'task'),
+      this.waitingSection(waiting, 'tasks'),
+      this.hiddenNote(hidden, 'task'),
     ].join('');
     return html;
   }
@@ -373,11 +386,13 @@ export class UI {
       }
       html += `<section class="proj">${head}<ul class="list checklist">${rows}</ul></section>`;
     }
+    // Waiting steps, in priority order, each labeled with its project.
+    html += this.waitingSection(this.waiting(groups.flatMap((g) => g.steps)), type, { context: true });
     if (finished.length) {
       html += `<details class="finished" data-key="fin-${type}"><summary>${ICON.chevron}Finished ${label}s (${finished.length})</summary>${finished.join('')}</details>`;
     }
     if (hidden && this.mode !== 'all') {
-      html += `<p class="note">${hidden} ${label}${hidden === 1 ? ' has' : 's have'} nothing for the ${MODE_LABEL[this.mode]} filter.</p>`;
+      html += `<p class="note">${hidden} more ${label}${hidden === 1 ? ' has' : 's have'} nothing for ${MODE_LABEL[this.mode]}.</p>`;
     }
     return html;
   }
@@ -473,7 +488,7 @@ export class UI {
       <button class="btn btn-sm" type="button" data-action="rename" data-type="${type}" data-name="${esc(name)}">${ICON.edit}Rename</button>
     </div>`;
     if (!open.length) {
-      html += `<div class="empty"><strong>${done.length ? 'All done' : 'Nothing here'}</strong>${done.length ? 'Every step is finished.' : 'No steps for this device.'}</div>`;
+      html += `<div class="empty"><strong>${done.length ? 'All done' : 'Nothing here'}</strong>${done.length ? 'Every open step is finished.' : `No steps for ${MODE_LABEL[this.mode]}.`}</div>`;
     } else {
       for (const [phase, items] of phasesOf(open)) {
         html += this.section(phaseLabel(phase) || (phasesOf(open).length > 1 ? 'Other steps' : 'Steps'), items);
@@ -482,7 +497,9 @@ export class UI {
     if (done.length) {
       html += `<details class="finished" data-key="fin-g-${esc(type)}-${esc(name)}"><summary>${ICON.chevron}Show finished (${done.length})</summary><ul class="list">${done.map((i) => this.rowHtml(i, { showPhase: true })).join('')}</ul></details>`;
     }
-    html += this.hiddenNote(all.length - steps.length, 'step');
+    const waiting = this.waiting(all);
+    html += this.waitingSection(waiting, `g-${type}-${name}`);
+    html += this.hiddenNote(all.filter((s) => !s.finished).length - open.length - waiting.length, 'step');
     return html;
   }
 
@@ -594,6 +611,20 @@ export class UI {
     return [...groupsOf(this.store.items.projects, 'Project'), ...groupsOf(this.store.items.projects, 'Goal')];
   }
 
+  // "Who's next?" Only shown once the sheet has a Who column.
+  whoSelect(key, value) {
+    if (!this.store.hasColumn(key, 'who')) return '';
+    const v = whoOf(value);
+    const opt = (val, w, text) => `<option value="${val}"${v === w ? ' selected' : ''}>${text}</option>`;
+    return `<label class="field"><span>Who's next?</span>
+      <select name="who">
+        ${opt('', 'me', 'Me')}
+        ${opt('Claude', 'claude', 'Claude (give it to Claude)')}
+        ${opt('Review', 'review', 'Review (Claude did it, I check it)')}
+        ${opt('Waiting', 'waiting', 'Waiting on someone else')}
+      </select></label>`;
+  }
+
   deviceSelect(value) {
     const v = (value || '').toLowerCase();
     return `<label class="field"><span>Where can you do it?</span>
@@ -624,6 +655,7 @@ export class UI {
         </div>
         ${item ? `<label class="field"><span>Source</span><input name="source" list="source-options" value="${esc(t.source)}" autocomplete="off"><datalist id="source-options">${sources.map((v) => `<option value="${esc(v)}">`).join('')}</datalist></label>` : `<label class="field"><span>Category</span><select name="source">${CATEGORIES.map((c) => `<option value="${esc(CATEGORY_SOURCE[c])}"${c === cat ? ' selected' : ''}>${esc(CATEGORY_LABEL[c])}</option>`).join('')}</select></label>`}
         <label class="field"><span>Notes</span><textarea name="notes" rows="2">${esc(t.notes)}</textarea></label>
+        ${this.whoSelect('tasks', t.who)}
         ${this.deviceSelect(t.device)}`;
     }
     const groups = this.allGroups();
@@ -648,6 +680,7 @@ export class UI {
           <label class="field"><span>Flag</span><input name="flag" list="flag-options" value="${esc(s.flag)}" placeholder="Optional" autocomplete="off"><datalist id="flag-options">${flags.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
           <span></span>
         </div>
+        ${this.whoSelect('projects', s.who)}
         ${this.deviceSelect(s.device)}`;
     }
     // New project or goal
@@ -657,6 +690,7 @@ export class UI {
       <label class="field"><span>First step</span><textarea name="task" rows="2" required></textarea></label>
       <label class="field"><span>Phase</span><input name="phase" placeholder="Optional" autocomplete="off"></label>
       <label class="field"><span>Details</span><textarea name="details" rows="2" placeholder="Optional"></textarea></label>
+      ${this.whoSelect('projects', '')}
       ${this.deviceSelect('')}
       ${type === 'project' ? '<p class="hint">It gets the next project number automatically.</p>' : ''}`;
   }
@@ -751,7 +785,7 @@ export class UI {
     if (type === 'task') {
       if (!this.required(fd, 'item')) return;
       this.closeDialog();
-      const ok = await this.store.addTask({ item: text('item'), source: text('source') || 'Task', due: isoToSerial(text('due')), notes: text('notes'), device: text('device') });
+      const ok = await this.store.addTask({ item: text('item'), source: text('source') || 'Task', due: isoToSerial(text('due')), notes: text('notes'), device: text('device'), who: text('who') });
       this.toast(ok ? 'Task added' : 'Couldn\'t add the task.', { error: !ok });
       if (ok && this.route().view !== 'tasks') location.hash = '#/tasks';
     } else if (type === 'step') {
@@ -760,7 +794,7 @@ export class UI {
       const name = rest.join('|');
       const num = this.store.items.projects.find((i) => i.type === gType && i.name === name && typeof i.num === 'number')?.num ?? '';
       this.closeDialog();
-      const ok = await this.store.addStep({ name, type: gType, num, phase: this.phaseValue(fd), task: text('task'), details: text('details'), flag: text('flag'), device: text('device') });
+      const ok = await this.store.addStep({ name, type: gType, num, phase: this.phaseValue(fd), task: text('task'), details: text('details'), flag: text('flag'), device: text('device'), who: text('who') });
       this.toast(ok ? 'Step added' : 'Couldn\'t add the step.', { error: !ok });
     } else {
       if (!this.required(fd, 'name', 'task')) return;
@@ -771,7 +805,7 @@ export class UI {
         return;
       }
       this.closeDialog();
-      const ok = await this.store.addStep({ name, type: gType, phase: text('phase'), task: text('task'), details: text('details'), device: text('device') }, { isNew: true });
+      const ok = await this.store.addStep({ name, type: gType, phase: text('phase'), task: text('task'), details: text('details'), device: text('device'), who: text('who') }, { isNew: true });
       this.toast(ok ? `${gType} added` : `Couldn't add the ${gType.toLowerCase()}.`, { error: !ok });
       if (ok) location.hash = this.groupHref(gType, name);
     }
@@ -808,6 +842,7 @@ export class UI {
       set('notes', text('notes'));
       set('source', text('source'));
       set('device', text('device'));
+      if (this.store.hasColumn(item.kind, 'who')) set('who', text('who'));
       const due = isoToSerial(text('due'));
       if ((item.due ?? null) !== due) changes.due = due;
     } else {
@@ -824,6 +859,7 @@ export class UI {
       set('details', text('details'));
       set('flag', text('flag'));
       set('device', text('device'));
+      if (this.store.hasColumn(item.kind, 'who')) set('who', text('who'));
     }
     this.closeDialog();
     if (!Object.keys(changes).length) return;

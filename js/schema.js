@@ -18,6 +18,7 @@ export const TABS = {
       device: { header: 'Device', type: 'text' },
       doneOn: { header: 'Done on', type: 'date', required: true, format: 'yyyy-mm-dd' },
       id: { header: 'ID', type: 'text', required: true },
+      who: { header: 'Who', type: 'text' },
     },
   },
   tasks: {
@@ -35,6 +36,7 @@ export const TABS = {
       device: { header: 'Device', type: 'text' },
       doneOn: { header: 'Done on', type: 'date', required: true, format: 'yyyy-mm-dd' },
       id: { header: 'ID', type: 'text', required: true },
+      who: { header: 'Who', type: 'text' },
     },
   },
 };
@@ -67,6 +69,22 @@ export function categoryOf(source) {
 }
 
 export const DEVICES = ['', 'Computer', 'Desktop'];
+
+// Who acts next on a row. Blank means Barik.
+export const WHO_VALUES = ['Claude', 'Review', 'Waiting'];
+export const WHO_MODES = ['all', 'claude', 'review', 'me'];
+
+export function whoOf(value) {
+  const s = String(value || '').trim().toLowerCase();
+  return s === 'claude' || s === 'review' || s === 'waiting' ? s : 'me';
+}
+
+// Waiting rows never match a filter; views list them in their own section.
+export function whoAllowed(value, mode) {
+  const w = whoOf(value);
+  if (w === 'waiting') return false;
+  return mode === 'all' || mode === w;
+}
 export const ARCHIVED_ON = 'Archived on';
 
 // ---- Dates. The sheet stores dates as serial numbers (days since 1899-12-30).
@@ -186,17 +204,6 @@ export function newId(prefix, existing) {
     if (!/[a-z]/.test(s)) continue;
     const id = `${prefix}-${s}`;
     if (!existing || !existing.has(id)) return id;
-  }
-}
-
-// Device filter: which Device values each mode shows.
-export function deviceAllowed(device, mode) {
-  const d = (device || '').trim().toLowerCase();
-  switch (mode) {
-    case 'phone': return d === '';
-    case 'laptop': return d === 'computer';
-    case 'desktop': return d === 'computer' || d === 'desktop';
-    default: return true;
   }
 }
 
