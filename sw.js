@@ -9,6 +9,7 @@ const SHELL = [
   'js/auth.js',
   'js/config.js',
   'js/demo.js',
+  'js/morning.js',
   'js/schema.js',
   'js/sheets.js',
   'js/store.js',

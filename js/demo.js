@@ -1,6 +1,7 @@
 // In-memory backend with made-up sample data, for ?demo=1. It applies the same
 // batchUpdate requests the real backend sends, so it exercises the same code.
-import { TABS, PRIORITY, ARCHIVED_ON, todaySerial } from './schema.js';
+import { TABS, PRIORITY, DAILY, ARCHIVED_ON, todaySerial } from './schema.js';
+import { newTabRequests } from './sheets.js';
 
 const T = todaySerial();
 
@@ -59,6 +60,13 @@ const PRIORITY_ROWS = [
   [4, 'Budget tracker', 'Nice to have', 'Project'],
 ];
 
+const HABIT_ROWS = [
+  ['Read the scriptures', 'Yes / No', true, 'H-dm01ha'],
+  ['Swore', 'No / A little / A lot / Excessively', true, 'H-dm02hb'],
+  ['Hours of sleep', 'Number', true, 'H-dm03hc'],
+  ['Practiced guitar', 'Yes / No', false, 'H-dm04hd'],
+];
+
 export class DemoBackend {
   constructor() {
     this.title = 'Claude Hub (demo)';
@@ -68,8 +76,10 @@ export class DemoBackend {
       2: [[...PROJECT_HEADER, ARCHIVED_ON]],
       3: [[...TASK_HEADER, ARCHIVED_ON]],
       4: [['Priority', 'Project or goal', 'Notes', 'Type'], ...PRIORITY_ROWS.map((r) => [...r])],
+      // Habits exist; Habit Log, Journal and Today Plan get created on first save.
+      5: [['Habit', 'Answers', 'Active', 'ID'], ...HABIT_ROWS.map((r) => [...r])],
     };
-    this.ids = { [TABS.projects.title]: 0, [TABS.tasks.title]: 1, [TABS.projects.archive]: 2, [TABS.tasks.archive]: 3, [PRIORITY.title]: 4 };
+    this.ids = { [TABS.projects.title]: 0, [TABS.tasks.title]: 1, [TABS.projects.archive]: 2, [TABS.tasks.archive]: 3, [PRIORITY.title]: 4, [DAILY.habits.title]: 5 };
     this.log = [];
   }
 
@@ -90,7 +100,23 @@ export class DemoBackend {
         tasks: { sheetId: 3, header: [...this.grids[3][0]] },
       },
       priority: this.tab(4),
+      daily: Object.fromEntries(Object.keys(DAILY).map((k) => [k, this.dailyTab(k)])),
     };
+  }
+
+  dailyTab(key) {
+    const id = this.ids[DAILY[key].title];
+    return id === undefined ? null : this.tab(id);
+  }
+
+  async getDaily(key) {
+    await this.delay();
+    return this.dailyTab(key);
+  }
+
+  async createDaily(key) {
+    const sheetId = Math.max(...Object.keys(this.grids).map(Number)) + 1;
+    await this.batchUpdate(newTabRequests(sheetId, DAILY[key]));
   }
 
   async getPriority() {
@@ -107,10 +133,12 @@ export class DemoBackend {
     await this.delay();
     // Validate everything first so a bad batch changes nothing, like the real API.
     const snapshot = JSON.stringify(this.grids);
+    const ids = { ...this.ids };
     try {
       for (const r of requests) this.apply(r);
     } catch (e) {
       this.grids = JSON.parse(snapshot);
+      this.ids = ids;
       throw e;
     }
     this.log.push(requests);
@@ -131,9 +159,14 @@ export class DemoBackend {
       const g = this.grid(body.range.sheetId);
       if (body.range.startIndex < 1) throw new Error('demo: refusing to delete the header');
       g.splice(body.range.startIndex, body.range.endIndex - body.range.startIndex);
+    } else if (type === 'addSheet') {
+      const { sheetId, title } = body.properties;
+      if (this.grids[sheetId] || this.ids[title] !== undefined) throw new Error('demo: sheet already exists');
+      this.grids[sheetId] = [];
+      this.ids[title] = sheetId;
     } else if (type === 'updateCells') {
       if (!body.start) throw new Error('demo: updateCells needs start');
-      if (body.fields !== 'userEnteredValue') throw new Error('demo: unexpected fields ' + body.fields);
+      if (!/^userEnteredValue(,|$)/.test(body.fields)) throw new Error('demo: unexpected fields ' + body.fields);
       const g = this.grid(body.start.sheetId);
       body.rows.forEach((row, i) => {
         const ri = body.start.rowIndex + i;

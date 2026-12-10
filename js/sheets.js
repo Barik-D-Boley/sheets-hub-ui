@@ -1,5 +1,5 @@
 // Google Sheets backend. Reads with values.get/batchGet, writes with batchUpdate.
-import { TABS, PRIORITY } from './schema.js';
+import { TABS, PRIORITY, DAILY } from './schema.js';
 
 const API = 'https://sheets.googleapis.com/v4/spreadsheets';
 
@@ -59,7 +59,8 @@ export class SheetsBackend {
     }
     const archiveTitles = Object.keys(TABS).map((k) => TABS[k].archive).filter((t) => this.sheetId(t) !== undefined);
     const hasPriority = this.sheetId(PRIORITY.title) !== undefined;
-    const ranges = [...titles, ...archiveTitles.map((t) => rangeFor(t, '1:1')), ...(hasPriority ? [rangeFor(PRIORITY.title)] : [])];
+    const dailyKeys = Object.keys(DAILY).filter((k) => this.sheetId(DAILY[k].title) !== undefined);
+    const ranges = [...titles, ...archiveTitles.map((t) => rangeFor(t, '1:1')), ...(hasPriority ? [rangeFor(PRIORITY.title)] : []), ...dailyKeys.map((k) => rangeFor(DAILY[k].title))];
     const qs = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
     const data = await this.request(`/values:batchGet?${qs}&majorDimension=ROWS&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
     const vr = data.valueRanges || [];
@@ -79,7 +80,33 @@ export class SheetsBackend {
     } else {
       out.priority = null;
     }
+    // Morning check-in tabs that exist; missing ones are null.
+    const start = titles.length + archiveTitles.length + (hasPriority ? 1 : 0);
+    out.daily = {};
+    for (const k of Object.keys(DAILY)) {
+      const j = dailyKeys.indexOf(k);
+      const values = j < 0 ? null : vr[start + j]?.values || [];
+      out.daily[k] = values ? { sheetId: this.sheetId(DAILY[k].title), header: values[0] || [], rows: values.slice(1) } : null;
+    }
     return out;
+  }
+
+  // Fresh read of a morning check-in tab, or null if it doesn't exist yet.
+  async getDaily(key) {
+    await this.loadMeta();
+    const title = DAILY[key].title;
+    if (this.sheetId(title) === undefined) return null;
+    const data = await this.request(`/values/${encodeURIComponent(rangeFor(title))}?majorDimension=ROWS&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
+    const values = data.values || [];
+    return { sheetId: this.sheetId(title), header: values[0] || [], rows: values.slice(1) };
+  }
+
+  // Adds a morning check-in tab with its header row (bold, frozen).
+  async createDaily(key) {
+    const def = DAILY[key];
+    const sheetId = 100000 + Math.floor(Math.random() * 1e9);
+    await this.batchUpdate(newTabRequests(sheetId, def));
+    await this.loadMeta();
   }
 
   // Fresh read of one tab, used right before a write to find rows by ID.
@@ -105,6 +132,15 @@ export class SheetsBackend {
     if (!requests.length) return null;
     return this.request(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests }) });
   }
+}
+
+// The requests that add a tab with a bold, frozen header row.
+export function newTabRequests(sheetId, def) {
+  const headers = Object.values(def.fields).map((f) => f.header);
+  return [
+    { addSheet: { properties: { sheetId, title: def.title, gridProperties: { frozenRowCount: 1 } } } },
+    { updateCells: { start: { sheetId, rowIndex: 0, columnIndex: 0 }, rows: [{ values: headers.map((h) => ({ userEnteredValue: { stringValue: h }, userEnteredFormat: { textFormat: { bold: true } } })) }], fields: 'userEnteredValue,userEnteredFormat.textFormat.bold' } },
+  ];
 }
 
 // Turns a Sheets API status and JSON body into the body, or a SheetError.

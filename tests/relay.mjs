@@ -109,6 +109,11 @@ const browser = await chromium.launch();
 const context = await browser.newContext({ ...devices['iPhone 13'] });
 const page = await context.newPage();
 const errors = [];
+// The morning check-in has its own test (smoke.mjs); mark today's as done.
+await page.addInitScript((k) => {
+  const d = new Date();
+  localStorage.setItem(k, String(Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000)));
+}, 'hub.morning.hub.cache.relay');
 page.on('pageerror', (e) => errors.push(e.message));
 let relayCalls = 0;
 let sheetsCalls = 0;

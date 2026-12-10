@@ -1,6 +1,7 @@
 // Rendering and event handling.
 import { todaySerial, serialToDate, serialToISO, isoToSerial, whoOf, whoAllowed, WHO_MODES, categoryOf, phaseLabel, CATEGORIES, CATEGORY_LABEL, CATEGORY_SOURCE } from './schema.js';
 import { RECENT_DONE_DAYS } from './config.js';
+import { Morning } from './morning.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -17,6 +18,7 @@ const ICON = {
   out: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>',
   grip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg>',
   sort: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>',
   help: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg>',
 };
 
@@ -48,7 +50,7 @@ function dueLabel(serial, today) {
   return { text: d.toLocaleDateString(undefined, opts), cls: '' };
 }
 
-function dayLabel(serial, today) {
+export function dayLabel(serial, today) {
   if (serial === today) return 'Today';
   if (serial === today - 1) return 'Yesterday';
   return serialToDate(serial).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
@@ -109,6 +111,7 @@ export class UI {
     this.toastEl = $('#toast');
     this.leaving = new Set();
     this.openDetails = new Set();
+    this.morning = new Morning(this);
     this.bind();
   }
 
@@ -208,6 +211,7 @@ export class UI {
     for (const d of this.view.querySelectorAll('details[data-key]')) {
       if (this.openDetails.has(d.dataset.key)) d.open = true;
     }
+    this.morning.maybeStart();
   }
 
   renderSync() {
@@ -334,7 +338,14 @@ export class UI {
     const today = todaySerial();
     const open = this.store.items.tasks.filter((t) => !t.finished);
     const inCat = this.taskCat === 'all' ? open : open.filter((t) => categoryOf(t.source) === this.taskCat);
-    const shown = inCat.filter((t) => this.visible(t));
+    // Today's plan sits on top (All category, under All or Me), and its tasks
+    // aren't repeated below.
+    const planIds = this.store.planIds(today);
+    const showPlan = this.taskCat === 'all' && (this.mode === 'all' || this.mode === 'me');
+    const all = [...this.store.items.tasks, ...this.store.items.projects];
+    const planned = showPlan && planIds ? planIds.map((id) => all.find((i) => i.id === id)).filter(Boolean) : [];
+    const inPlan = new Set(planned.map((i) => i.id));
+    const shown = inCat.filter((t) => this.visible(t) && !inPlan.has(t.id));
     const byDue = (a, b) => a.due - b.due || a.index - b.index;
     const overdue = shown.filter((t) => t.due !== null && t.due < today).sort(byDue);
     const dueToday = shown.filter((t) => t.due === today);
@@ -346,8 +357,20 @@ export class UI {
       return `<button type="button" class="cat-chip${c === 'all' ? '' : ` cat-${c}`}" data-action="task-cat" data-cat="${c}" aria-pressed="${c === this.taskCat}">${esc(c === 'all' ? 'All' : CATEGORY_LABEL[c])}<span class="n">${n}</span></button>`;
     }).join('');
     let html = `<div class="cat-chips" role="group" aria-label="Category">${chips}</div>`;
+    if (showPlan && planned.length) {
+      const done = planned.filter((i) => i.finished).length;
+      html += `<section class="section plan">
+        <h2 class="section-head">Today's plan <span class="count">${done}/${planned.length}</span><button class="btn btn-sm btn-link" type="button" data-action="plan-today">Change</button></h2>
+        <ul class="list">${planned.map((i) => this.rowHtml(i, { context: i.kind === 'projects' ? i.name : '' })).join('')}</ul>
+      </section>`;
+    } else if (showPlan && !planIds) {
+      html += `<button class="plan-cta" type="button" data-action="plan-today">${ICON.plus}Plan today</button>`;
+    }
     const waiting = this.waiting(inCat);
-    const hidden = inCat.length - shown.length - waiting.length;
+    const hidden = inCat.filter((t) => !inPlan.has(t.id)).length - shown.length - waiting.filter((t) => !inPlan.has(t.id)).length;
+    if (!shown.length && planned.length) {
+      return `${html}${this.waitingSection(waiting, 'tasks')}${this.hiddenNote(hidden, 'task')}`;
+    }
     if (!shown.length) {
       const what = this.taskCat === 'all' ? 'open tasks' : `open ${CATEGORY_LABEL[this.taskCat].toLowerCase()} tasks`;
       return `${html}<div class="empty"><strong>All clear</strong>No ${what}${this.mode === 'all' ? '' : ` for ${MODE_LABEL[this.mode]}`}.</div>${this.waitingSection(waiting, 'tasks')}${this.hiddenNote(hidden, 'task')}`;
@@ -572,6 +595,7 @@ export class UI {
     else if (action === 'add-step') this.openAdd({ type: 'step', group: { type: el.dataset.type, name: el.dataset.name } });
     else if (action === 'rename') this.openRename(el.dataset.type, el.dataset.name);
     else if (action === 'reorder') this.openReorder(el.dataset.type);
+    else if (action === 'plan-today') this.morning.only('plan');
     else if (action === 'task-cat') {
       this.taskCat = el.dataset.cat;
       try { localStorage.setItem(TASK_CAT_KEY, this.taskCat); } catch { /* ignore */ }
@@ -983,6 +1007,9 @@ export class UI {
           ${live && !relay ? `<button type="button" data-menu="change">${ICON.swap}Use a different sheet</button>` : ''}
           ${live && !relay ? `<button type="button" data-menu="relay">${ICON.swap}Stop signing in (use the relay)</button>` : ''}
           ${live ? `<button type="button" data-menu="signout">${ICON.out}${relay ? 'Disconnect this device' : 'Sign out'}</button>` : `<button type="button" data-menu="exit">${ICON.out}Leave the demo</button>`}
+          <button type="button" data-menu="morning">${ICON.sun}Morning check-in</button>
+          <button type="button" data-menu="habits">${ICON.check}Habits</button>
+          <button type="button" data-menu="journal">${ICON.edit}Journal</button>
           <a href="https://github.com/barik-d-boley/sheets-hub-ui#readme" target="_blank" rel="noopener">${ICON.help}How it works</a>
         </div>
       </div>
@@ -990,6 +1017,10 @@ export class UI {
     this.dialog.querySelector('.menu-list').addEventListener('click', (e) => {
       const b = e.target.closest('[data-menu]');
       if (!b) return;
+      const m = b.dataset.menu;
+      if (m === 'morning') { this.morning.start(); return; }
+      if (m === 'habits') { this.morning.openHabits(); return; }
+      if (m === 'journal') { this.morning.openJournal(); return; }
       this.closeDialog();
       if (b.dataset.menu === 'change') this.ctx.changeSheet();
       else if (b.dataset.menu === 'signout') this.ctx.signOut();
