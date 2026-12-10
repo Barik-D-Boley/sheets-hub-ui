@@ -65,6 +65,11 @@ const browser = await chromium.launch();
 const context = await browser.newContext({ ...devices['iPhone 13'] });
 const page = await context.newPage();
 const errors = [];
+// The morning check-in has its own test (smoke.mjs); mark today's as done.
+await page.addInitScript((k) => {
+  const d = new Date();
+  localStorage.setItem(k, String(Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000)));
+}, 'hub.morning.hub.cache.testsheet');
 page.on('pageerror', (e) => errors.push(e.message));
 if (process.env.DEBUG) { page.on('console', (m) => console.log('console', m.type(), m.text())); page.on('request', (r) => { if (!r.url().startsWith(base)) console.log('req', r.method(), r.url().slice(0, 140)); }); page.on('requestfailed', (r) => console.log('failed', r.url().slice(0, 100), r.failure()?.errorText)); }
 await page.route('https://accounts.google.com/gsi/client', (route) => route.fulfill({ contentType: 'text/javascript', body: GIS }));

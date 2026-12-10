@@ -40,10 +40,17 @@ page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 const shot = async (name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, fullPage: false }); };
 const grid = (id) => page.evaluate((i) => window.hub.store.backend.grids[i], id);
+const editRow = async (text) => {
+  await page.locator('.row-main', { hasText: text }).click();
+  await page.locator('button[value="edit"]').click();
+};
 const settle = () => page.waitForFunction(() => window.hub && !window.hub.store.status.loading && window.hub.store.status.saving === 0, null, { timeout: 5000 }).then(() => page.waitForTimeout(1800));
 
 await page.goto(base + '?demo=1#/tasks');
 await page.evaluate(() => localStorage.setItem('hub.who', 'all'));
+// The morning check-in is tested on its own at the end; keep it out of the way here.
+const todayNum = await page.evaluate(() => Math.round((Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()) - Date.UTC(1899, 11, 30)) / 86400000));
+await page.evaluate((t) => localStorage.setItem('hub.morning.hub.demo', String(t)), todayNum);
 await page.reload();
 await settle();
 
@@ -60,7 +67,7 @@ check(pa.find((r) => r[10] === 'P-dm10aj')?.[pa[0].indexOf('Archived on')] > 400
 // Tasks view
 check(await page.locator('.section-head.is-overdue').count() === 1, 'overdue section shows');
 const heads = await page.locator('.section-head').evaluateAll((els) => els.map((e) => e.firstChild.textContent.trim()));
-check(heads[0] === 'Overdue' && heads[1] === 'No due date', 'no-due-date tasks sit right under overdue');
+check(heads.join('|') === 'Today|Overdue|No due date|Tomorrow|Upcoming', 'task sections: Today, Overdue, No due date, Tomorrow, Upcoming');
 check(await page.locator('.row.cat-homework .chip.cat-homework', { hasText: 'Homework' }).count() >= 2, 'tasks show their category');
 
 // Category chips
@@ -87,6 +94,7 @@ check(await page.locator('.row-title', { hasText: 'Physics problem set 7' }).cou
 await page.goto(base + '?demo=1#/done');
 await page.waitForSelector('text=Physics problem set 7');
 await shot('02-done');
+check(await page.locator('.done-group', { hasText: 'Robot arm controller' }).locator('.phase-label', { hasText: 'Planning' }).count() === 1, 'Done tab groups steps by project and phase');
 await page.locator('[aria-label="Mark not done: Physics problem set 7"]').click();
 await page.waitForTimeout(600);
 await settle();
@@ -121,12 +129,12 @@ check(await page.locator('details.waiting', { hasText: 'Waiting on others (1)' }
 // Give a task to Claude, then take it back
 await page.goto(base + '?demo=1#/tasks');
 await settle();
-await page.locator('.row-main', { hasText: 'Reading: chapter 9' }).click();
+await editRow('Reading: chapter 9');
 await page.selectOption('select[name="who"]', 'Claude');
 await page.locator('button[value="save"]').click();
 await settle();
 check((await grid(1)).find((r) => r[9] === 'T-dm03bc')[10] === 'Claude', 'Give to Claude writes Who');
-await page.locator('.row-main', { hasText: 'Reading: chapter 9' }).click();
+await editRow('Reading: chapter 9');
 check((await page.inputValue('select[name="who"]')) === 'Claude', 'edit form shows Who');
 await page.selectOption('select[name="who"]', '');
 await page.locator('button[value="save"]').click();
@@ -145,7 +153,7 @@ check(await page.locator('text=Email the lab TA').count() === 1, 'added task sho
 
 // Due dates: quick buttons, and "No date" clears one
 check((await page.locator('#who-switch button').first().getAttribute('data-who')) === 'all', 'All is first in the filter');
-await page.locator('.row-main', { hasText: 'Book a dentist appointment' }).click();
+await editRow('Book a dentist appointment');
 const dueBox = await page.locator('input[name="due"]').boundingBox();
 const srcBox = await page.locator('input[name="source"]').boundingBox();
 check(dueBox.y + dueBox.height <= srcBox.y && dueBox.x + dueBox.width <= 390, 'due and source fields don\'t overlap');
@@ -154,7 +162,7 @@ check((await page.inputValue('input[name="due"]')) === '', 'No date empties the 
 await page.locator('button[value="save"]').click();
 await settle();
 check((await grid(1)).find((r) => r[9] === 'T-dm09bi')[3] === '', 'No date clears Due in the sheet');
-await page.locator('.row-main', { hasText: 'Book a dentist appointment' }).click();
+await editRow('Book a dentist appointment');
 await page.locator('.due-quick button', { hasText: 'Tomorrow' }).click();
 await page.locator('button[value="save"]').click();
 await settle();
@@ -164,6 +172,19 @@ check(dueNow === await page.evaluate(() => window.hub.store.items.tasks[0] && Ma
 // Projects view and a project page
 await page.goto(base + '?demo=1#/projects');
 await settle();
+await page.locator('#fab').click();
+check((await page.locator('.type-switch [aria-checked="true"]').textContent()) === 'Project', '+ on Projects opens a new project');
+await page.locator('button[value="cancel"]').click();
+await page.goto(base + '?demo=1#/goals');
+await settle();
+await page.locator('#fab').click();
+check((await page.locator('.type-switch [aria-checked="true"]').textContent()) === 'Goal', '+ on Goals opens a new goal');
+await page.locator('button[value="cancel"]').click();
+await page.goto(base + '?demo=1#/projects');
+await settle();
+await page.locator('details.finished', { hasText: 'Finished projects' }).locator('> summary').click();
+await page.locator('details.nested').first().locator('> summary').click();
+check(await page.locator('.proj.is-finished .row-title', { hasText: 'Publish the site' }).count() === 1, 'finished projects list their done steps');
 await shot('03-projects');
 const projOrder = await page.locator('.proj-name').allTextContents();
 check(projOrder[0] === 'Robot arm controller' && projOrder[1] === 'Budget tracker', 'projects follow Project Priority');
@@ -228,13 +249,25 @@ await page.locator('button[value="save"]').click();
 await settle();
 check((await grid(0)).some((r) => r[4] === 'Calibrate the servos' && r[3] === '[4] Testing'), 'new phase is saved');
 
+// Tapping a step opens a read-only view; Edit is a separate button
+await page.locator('.row-main', { hasText: 'Set up the PlatformIO project' }).click();
+check(await page.locator('.view-title', { hasText: 'Set up the PlatformIO project' }).count() === 1
+  && await page.locator('.view-text', { hasText: 'pio project init --board uno' }).count() === 1
+  && await page.locator('textarea[name="task"]').count() === 0, 'tapping a step opens a read-only view with its details');
+check(await page.locator('.view-facts dd', { hasText: 'Firmware' }).count() === 1 && await page.locator('[data-copy]').count() === 1, 'view shows phase and a Copy button');
+await page.waitForTimeout(400);
+await shot('04b-view');
+await page.locator('button[value="edit"]').click();
+check((await page.inputValue('textarea[name="task"]')) === 'Set up the PlatformIO project', 'Edit opens the form');
+await page.locator('button[value="cancel"]').click();
+
 // Editing keeps the step's phase selected
-await page.locator('.row-main', { hasText: 'Calibrate the servos' }).click();
+await editRow('Calibrate the servos');
 check((await page.inputValue('select[name="phase"]')) === '[4] Testing', 'edit form shows the step\'s phase');
 await page.locator('button[value="cancel"]').click();
 
 // Edit a step
-await page.locator('.row-main', { hasText: 'Order the servo motors' }).click();
+await editRow('Order the servo motors');
 await page.fill('textarea[name="task"]', 'Order the servo motors (MG996R)');
 await page.locator('button[value="save"]').click();
 await settle();
@@ -267,7 +300,7 @@ check(ws && ws[0] === 4 && ws[2] === 'Project', 'new project gets the next numbe
 check(await page.locator('h2:has-text("Weather station")').count() === 1, 'opens the new project');
 
 // Delete
-await page.locator('.row-main', { hasText: 'Pick a sensor' }).click();
+await editRow('Pick a sensor');
 page.once('dialog', (d) => d.accept());
 await page.locator('button[value="delete"]').click();
 await settle();
@@ -297,6 +330,87 @@ await settle();
 await page.locator('#fab').click();
 await page.waitForTimeout(400);
 await shot('06-add');
+await page.keyboard.press('Escape');
+
+// Morning check-in: pops up on the first open of the day
+await page.evaluate(() => localStorage.removeItem('hub.morning.hub.demo'));
+await page.goto(base + '?demo=1#/tasks');
+await page.reload();
+await page.waitForSelector('#dialog-title:has-text("Yesterday\'s habits")', { timeout: 6000 });
+check(await page.locator('.flow-step', { hasText: '1 of 3' }).count() === 1, 'check-in has three steps');
+check(await page.locator('.habit').count() === 3, 'asks about active habits only');
+await shot('09-habits');
+check(await page.locator('.seg button').evaluateAll((els) => els.every((e) => e.getBoundingClientRect().right <= window.innerWidth && e.scrollWidth <= e.clientWidth + 1)), 'habit choices fit at phone width');
+await page.locator('.habit', { hasText: 'Read the scriptures' }).locator('[data-choice="Yes"]').click();
+await page.locator('.habit', { hasText: 'Swore' }).locator('[data-choice="A little"]').click();
+await page.locator('.habit', { hasText: 'Hours of sleep' }).locator('input').fill('7.5');
+await page.locator('button[value="next"]').click();
+await page.waitForSelector('#dialog-title:has-text("How was yesterday")');
+await page.fill('textarea[name="raw"]', 'Um so yesterday I finished the physics set and like went running.');
+await page.locator('button[value="next"]').click();
+await page.waitForSelector('#dialog-title:has-text("Plan today")');
+await shot('10-plan');
+const pre = await page.locator('.pick input:checked').evaluateAll((els) => els.map((e) => e.value));
+check(pre.includes('T-dm01ba') && pre.includes('T-dm02bb'), 'plan starts with overdue and due-today tasks ticked');
+check(await page.locator('.pick', { hasText: 'Next step · Robot arm' }).count() === 1, 'plan suggests the next step of top projects');
+check(await page.locator('.pick input[value="T-dm05be"]').count() === 0, 'Claude\'s rows aren\'t offered');
+await page.locator('.pick', { hasText: 'Next step · Robot arm' }).locator('input').check();
+await page.locator('button[value="next"]').click();
+await settle();
+const ySerial = todayNum - 1;
+const habitLog = await page.evaluate(() => { const b = window.hub.store.backend; return b.grids[b.ids['Habit Log']]; });
+check(habitLog && habitLog[0].join('|') === 'Date|Habit|Answer|Habit ID|ID', 'Habit Log tab is created with its headers');
+check(habitLog.length === 4 && habitLog.every((r, i) => i === 0 || r[0] === ySerial)
+  && habitLog.some((r) => r[3] === 'H-dm03hc' && r[2] === 7.5) && habitLog.some((r) => r[3] === 'H-dm02hb' && r[2] === 'A little'), 'habit answers are saved for yesterday');
+const journal = await page.evaluate(() => { const b = window.hub.store.backend; return b.grids[b.ids['Journal']]; });
+check(journal?.length === 2 && journal[1][0] === ySerial && /physics set/.test(journal[1][1]) && journal[1][2] === '', 'journal entry is saved raw, waiting to be tidied');
+const plan = await page.evaluate(() => { const b = window.hub.store.backend; return b.grids[b.ids['Today Plan']]; });
+check(plan?.length === 2 && plan[1][0] === todayNum && plan[1][1].split(', ').length === 3 && /Robot arm controller: /.test(plan[1][2]), 'plan is saved with IDs and text');
+check(await page.locator('.section.plan .row').count() === 3 && await page.locator('.section.plan .count').textContent() === '0/3', 'Today\'s plan shows at the top of Tasks');
+check((await page.locator('.section-head').first().textContent()).startsWith('Today\'s plan'), 'plan comes first');
+check(await page.locator('.section:not(.plan) .row-title', { hasText: 'Calculus quiz 4' }).count() === 0, 'planned tasks aren\'t listed twice');
+await shot('11-plan-tasks');
+await page.locator('.section.plan [aria-label="Mark done: Calculus quiz 4"]').click();
+await settle();
+check(await page.locator('.section.plan .count').textContent() === '1/3', 'checking off a planned item counts toward the plan');
+// (Demo data lives in memory, so ask it to check again instead of reloading.)
+await page.evaluate(() => { window.hub.ui.morning.tried = false; window.hub.ui.render(); });
+check(!(await page.evaluate(() => document.getElementById('dialog').open)), 'check-in doesn\'t come back the same day');
+await page.evaluate(() => { localStorage.removeItem('hub.morning.hub.demo'); window.hub.ui.morning.tried = false; window.hub.ui.render(); });
+check(!(await page.evaluate(() => document.getElementById('dialog').open)), 'check-in stays closed when the sheet already has today\'s answers (another device)');
+
+// Answering again updates the same rows
+await page.locator('#menu-btn').click();
+await page.locator('[data-menu="morning"]').click();
+await page.locator('.habit', { hasText: 'Swore' }).locator('[data-choice="No"]').click();
+await page.locator('button[value="next"]').click();
+await page.locator('button[value="skip"]').click();
+await page.locator('button[value="skip"]').click();
+await settle();
+const log2 = await page.evaluate(() => { const b = window.hub.store.backend; return b.grids[b.ids['Habit Log']]; });
+check(log2.length === 4 && log2.some((r) => r[3] === 'H-dm02hb' && r[2] === 'No'), 'changing an answer updates its row');
+
+// Habits editor
+await page.locator('#menu-btn').click();
+await page.locator('[data-menu="habits"]').click();
+await page.locator('[data-habit-add]').click();
+await page.fill('input[name="habit"]', 'Minutes on my phone');
+await page.selectOption('select[name="kind"]', 'number');
+await page.locator('button[value="save"]').click();
+await settle();
+const habits = await page.evaluate(() => window.hub.store.backend.grids[5]);
+check(habits.some((r) => r[0] === 'Minutes on my phone' && r[1] === 'Number' && r[2] === true && /^H-/.test(r[3])), 'adding a habit writes it to Habits');
+await page.locator('[data-habit-edit]', { hasText: 'Read the scriptures' }).click();
+await page.locator('input[name="active"]').uncheck();
+await page.locator('button[value="save"]').click();
+await settle();
+check((await page.evaluate(() => window.hub.store.backend.grids[5])).find((r) => r[3] === 'H-dm01ha')[2] === false, 'pausing a habit unchecks Active');
+await page.keyboard.press('Escape');
+
+// Journal list
+await page.locator('#menu-btn').click();
+await page.locator('[data-menu="journal"]').click();
+check(await page.locator('.journal-entry', { hasText: 'physics set' }).locator('.chip', { hasText: 'Not tidied yet' }).count() === 1, 'journal list shows the entry, not tidied yet');
 await page.keyboard.press('Escape');
 
 // Layout: no horizontal scroll at phone width

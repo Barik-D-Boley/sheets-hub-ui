@@ -1,7 +1,7 @@
 // App state and every action. Each write re-reads the tab, finds rows by ID,
 // then sends one atomic batchUpdate. Local state updates first so the UI is instant.
 import {
-  TABS, PRIORITY, ARCHIVED_ON, WHO_VALUES, mapColumns, mapFields, rowToItem, isBlankItem, toCell, rawCell, newId, todaySerial,
+  TABS, PRIORITY, DAILY, ARCHIVED_ON, WHO_VALUES, tabDef, mapColumns, mapFields, rowToItem, isBlankItem, toCell, rawCell, newId, todaySerial,
 } from './schema.js';
 import { ARCHIVE_AFTER_DAYS } from './config.js';
 import { AuthError } from './sheets.js';
@@ -23,6 +23,8 @@ export class Store {
     this.cacheKey = cacheKey;
     this.persist = persist;
     this.items = { projects: [], tasks: [] };
+    // Morning check-in records, one list per tab (empty when the tab is missing).
+    this.daily = emptyDaily();
     // Names from Project Priority, best first. null when the tab is missing.
     this.priority = null;
     this.title = '';
@@ -75,6 +77,7 @@ export class Store {
     }
     if (problems.length) throw new SchemaError(problems.join('. ') + '.');
     this.items = items;
+    this.daily = parseDaily(data.daily);
     this.title = data.title || '';
     this.priority = parsePriority(data.priority);
   }
@@ -153,6 +156,7 @@ export class Store {
       const data = await this.backend.load();
       this.ingest(data);
       this.loadedAt = Date.now();
+      this.loadedLive = true; // fresh from the sheet, not the saved copy
       this.status.error = null;
       this.status.schemaError = null;
       this.status.authExpired = false;
@@ -196,6 +200,7 @@ export class Store {
   // Applies a local change, then the remote one. Rolls back if the remote write fails.
   async mutate(localChange, remote) {
     const snapshot = JSON.stringify(this.items);
+    const dailySnapshot = JSON.stringify(this.daily);
     const prioritySnapshot = this.priority && [...this.priority];
     localChange();
     this.emit();
@@ -205,6 +210,7 @@ export class Store {
       return true;
     } catch (e) {
       this.items = JSON.parse(snapshot);
+      this.daily = JSON.parse(dailySnapshot);
       this.priority = prioritySnapshot;
       this.handleError(e);
       if (!(e instanceof AuthError)) this.scheduleRefresh();
@@ -215,9 +221,19 @@ export class Store {
   // ---- Helpers for building requests
 
   async fresh(key) {
-    const tab = await this.backend.getTab(key);
+    let tab;
+    if (TABS[key]) {
+      tab = await this.backend.getTab(key);
+    } else {
+      // Morning check-in tabs are made the first time something is saved to them.
+      tab = await this.backend.getDaily(key);
+      if (!tab) {
+        await this.backend.createDaily(key);
+        tab = await this.backend.getDaily(key);
+      }
+    }
     const { cols, missing } = mapColumns(key, tab.header);
-    if (missing.length) throw new SchemaError(`"${TABS[key].title}" is missing: ${missing.join(', ')}.`);
+    if (missing.length) throw new SchemaError(`"${tabDef(key).title}" is missing: ${missing.join(', ')}.`);
     const byId = new Map();
     tab.rows.forEach((row, i) => {
       const id = String(row[cols.id] ?? '').trim();
@@ -235,7 +251,7 @@ export class Store {
   cellRequest(tab, rowIndex, key, field, value) {
     const col = tab.cols[field];
     if (col === undefined) return null;
-    const type = TABS[key].fields[field].type;
+    const type = tabDef(key).fields[field].type;
     return {
       updateCells: {
         start: { sheetId: tab.sheetId, rowIndex, columnIndex: col },
@@ -255,7 +271,7 @@ export class Store {
   rowFormatRequests(tab, rowIndex, key) {
     const reqs = [];
     const range = (col) => ({ sheetId: tab.sheetId, startRowIndex: rowIndex, endRowIndex: rowIndex + 1, startColumnIndex: col, endColumnIndex: col + 1 });
-    for (const [field, def] of Object.entries(TABS[key].fields)) {
+    for (const [field, def] of Object.entries(tabDef(key).fields)) {
       const col = tab.cols[field];
       if (col === undefined) continue;
       if (def.type === 'bool') {
@@ -277,7 +293,7 @@ export class Store {
     for (const [field, value] of Object.entries(values)) {
       const col = tab.cols[field];
       if (col === undefined) continue;
-      cells[col] = toCell(TABS[key].fields[field].type, value);
+      cells[col] = toCell(tabDef(key).fields[field].type, value);
     }
     return [
       { insertDimension: { range: { sheetId: tab.sheetId, dimension: 'ROWS', startIndex: position, endIndex: position + 1 }, inheritFromBefore: position > 1 } },
@@ -420,6 +436,131 @@ export class Store {
     );
   }
 
+  // ---- Morning check-in
+
+  // Inserts a row after the last non-empty one.
+  // Several rows go in one batch, one under the other.
+  appendRequests(tab, key, ...rows) {
+    let last = tab.rows.length;
+    while (last > 0 && (tab.rows[last - 1] || []).every((v) => v === '' || v === null || v === undefined)) last--;
+    return rows.flatMap((values, k) => this.insertRowRequests(tab, key, last + 1 + k, values));
+  }
+
+  // Records for one date (a serial) from a fresh tab, by row.
+  rowsOn(tab, key, date) {
+    return tab.rows
+      .map((row, i) => ({ rec: rowToItem(key, row, tab.cols, i), row: i + 1 }))
+      .filter(({ rec }) => rec.date === date);
+  }
+
+  // Answers for one day: [{ habit, answer }], answer '' to clear it. Updates
+  // that day's row for a habit if there is one, otherwise adds a row.
+  saveHabitAnswers(date, answers) {
+    const ids = new Set(this.daily.habitLog.map((r) => r.id));
+    const local = answers.map(({ habit, answer }) => {
+      const existing = this.daily.habitLog.find((r) => r.date === date && r.habitId === habit.id);
+      const id = existing?.id || newId(DAILY.habitLog.idPrefix, ids);
+      ids.add(id);
+      return { habit, answer, existing, id };
+    });
+    return this.mutate(
+      () => {
+        for (const a of local) {
+          if (a.existing) a.existing.answer = a.answer;
+          else if (a.answer !== '') this.daily.habitLog.push({ kind: 'habitLog', date, habit: a.habit.habit, habitId: a.habit.id, answer: a.answer, id: a.id });
+        }
+      },
+      async () => {
+        const tab = await this.fresh('habitLog');
+        const today = this.rowsOn(tab, 'habitLog', date);
+        const reqs = [];
+        const adds = [];
+        for (const a of local) {
+          const hit = today.find(({ rec }) => rec.habitId === a.habit.id);
+          if (hit) reqs.push(...this.fieldRequests(tab, hit.row, 'habitLog', { answer: a.answer, habit: a.habit.habit }));
+          else if (a.answer !== '') adds.push({ date, habit: a.habit.habit, answer: a.answer, habitId: a.habit.id, id: a.id });
+        }
+        // Updates first (they use current row numbers), then the new rows below.
+        await this.backend.batchUpdate([...reqs, ...(adds.length ? this.appendRequests(tab, 'habitLog', ...adds) : [])]);
+      },
+    );
+  }
+
+  addHabit({ habit, answers }) {
+    const values = { habit, answers, active: true, id: newId(DAILY.habits.idPrefix, new Set(this.daily.habits.map((h) => h.id))) };
+    return this.mutate(
+      () => { this.daily.habits.push({ kind: 'habits', index: this.daily.habits.length, ...values }); },
+      async () => {
+        const tab = await this.fresh('habits');
+        await this.backend.batchUpdate(this.appendRequests(tab, 'habits', values));
+      },
+    );
+  }
+
+  updateHabit(habit, changes) {
+    return this.mutate(
+      () => { Object.assign(habit, changes); },
+      async () => {
+        const tab = await this.fresh('habits');
+        const row = this.rowIndexOf(tab, habit.id);
+        await this.backend.batchUpdate(this.fieldRequests(tab, row, 'habits', changes));
+      },
+    );
+  }
+
+  // One journal entry per day. Saving new words clears the tidied Entry, so
+  // Claude tidies it again.
+  saveJournal(date, raw) {
+    const today = todaySerial();
+    const existing = this.daily.journal.find((j) => j.date === date);
+    if (existing && existing.raw === raw) return Promise.resolve(true);
+    const id = existing?.id || newId(DAILY.journal.idPrefix, new Set(this.daily.journal.map((j) => j.id)));
+    return this.mutate(
+      () => {
+        if (existing) Object.assign(existing, { raw, entry: '', written: today });
+        else this.daily.journal.push({ kind: 'journal', date, raw, entry: '', written: today, id });
+      },
+      async () => {
+        const tab = await this.fresh('journal');
+        const hit = this.rowsOn(tab, 'journal', date)[0];
+        if (hit) await this.backend.batchUpdate(this.fieldRequests(tab, hit.row, 'journal', { raw, entry: '', written: today }));
+        else await this.backend.batchUpdate(this.appendRequests(tab, 'journal', { date, raw, written: today, id }));
+      },
+    );
+  }
+
+  // The day's picks: item IDs (tasks and steps), plus their text so the tab
+  // reads well on its own.
+  savePlan(date, ids) {
+    const all = [...this.items.tasks, ...this.items.projects];
+    const text = ids.map((id) => {
+      const it = all.find((i) => i.id === id);
+      if (!it) return '';
+      return it.kind === 'tasks' ? it.item : `${it.name}: ${it.task}`;
+    }).filter(Boolean).join('\n');
+    const values = { itemIds: ids.join(', '), items: text };
+    const existing = this.daily.plan.find((p) => p.date === date);
+    const id = existing?.id || newId(DAILY.plan.idPrefix, new Set(this.daily.plan.map((p) => p.id)));
+    return this.mutate(
+      () => {
+        if (existing) Object.assign(existing, values);
+        else this.daily.plan.push({ kind: 'plan', date, ...values, id });
+      },
+      async () => {
+        const tab = await this.fresh('plan');
+        const hit = this.rowsOn(tab, 'plan', date)[0];
+        if (hit) await this.backend.batchUpdate(this.fieldRequests(tab, hit.row, 'plan', values));
+        else await this.backend.batchUpdate(this.appendRequests(tab, 'plan', { date, ...values, id }));
+      },
+    );
+  }
+
+  // The IDs picked for a day, in order.
+  planIds(date) {
+    const p = this.daily.plan.find((x) => x.date === date);
+    return p ? p.itemIds.split(/[\s,]+/).filter(Boolean) : null;
+  }
+
   // ---- Maintenance: fill missing IDs and Done on, then archive old rows (once a day).
 
   async maintain() {
@@ -518,6 +659,25 @@ export class Store {
     ]);
     return true;
   }
+}
+
+function emptyDaily() {
+  return Object.fromEntries(Object.keys(DAILY).map((k) => [k, []]));
+}
+
+// Morning check-in tabs into records. A tab missing a column is read as far as
+// it goes; saving to it reports the missing header.
+function parseDaily(daily) {
+  const out = emptyDaily();
+  for (const key of Object.keys(DAILY)) {
+    const tab = daily?.[key];
+    if (!tab) continue;
+    const { cols } = mapColumns(key, tab.header);
+    out[key] = tab.rows
+      .map((row, i) => rowToItem(key, row, cols, i))
+      .filter((r) => Object.entries(r).some(([k, v]) => k !== 'kind' && k !== 'index' && v !== '' && v !== null && v !== false));
+  }
+  return out;
 }
 
 // Names from Project Priority, sorted by Priority, then by row.

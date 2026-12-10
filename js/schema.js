@@ -54,6 +54,68 @@ export const PRIORITY = {
   },
 };
 
+// Morning check-in tabs. All optional: the app creates each one, with its
+// header row, the first time it saves to it.
+export const DAILY = {
+  habits: {
+    title: 'Habits',
+    idPrefix: 'H',
+    fields: {
+      habit: { header: 'Habit', type: 'text', required: true },
+      // "Yes / No" (or blank), your own scale like "No / A little / A lot", or "Number".
+      answers: { header: 'Answers', type: 'text' },
+      active: { header: 'Active', type: 'bool' },
+      id: { header: 'ID', type: 'text', required: true },
+    },
+  },
+  habitLog: {
+    title: 'Habit Log',
+    idPrefix: 'L',
+    fields: {
+      date: { header: 'Date', type: 'date', required: true, format: 'yyyy-mm-dd' },
+      habit: { header: 'Habit', type: 'text' },
+      answer: { header: 'Answer', type: 'raw' },
+      habitId: { header: 'Habit ID', type: 'text', required: true },
+      id: { header: 'ID', type: 'text', required: true },
+    },
+  },
+  journal: {
+    title: 'Journal',
+    idPrefix: 'J',
+    fields: {
+      date: { header: 'Date', type: 'date', required: true, format: 'yyyy-mm-dd' },
+      raw: { header: 'Raw', type: 'text', required: true },
+      entry: { header: 'Entry', type: 'text' },
+      written: { header: 'Written', type: 'date', format: 'yyyy-mm-dd' },
+      id: { header: 'ID', type: 'text', required: true },
+    },
+  },
+  plan: {
+    title: 'Today Plan',
+    idPrefix: 'D',
+    fields: {
+      date: { header: 'Date', type: 'date', required: true, format: 'yyyy-mm-dd' },
+      itemIds: { header: 'Item IDs', type: 'text', required: true },
+      items: { header: 'Items', type: 'text' },
+      id: { header: 'ID', type: 'text', required: true },
+    },
+  },
+};
+
+// The field definitions for a main tab or a daily one.
+export function tabDef(key) {
+  return TABS[key] || DAILY[key];
+}
+
+// Answer choices for a habit: a list of labels, or 'number'.
+export function habitChoices(answers) {
+  const s = String(answers || '').trim();
+  if (!s) return ['Yes', 'No'];
+  if (/^numbers?$/i.test(s)) return 'number';
+  const list = s.split(/\s*[/,|]\s*/).map((x) => x.trim()).filter(Boolean);
+  return list.length >= 2 ? list : ['Yes', 'No'];
+}
+
 // Planner Log rows are sorted into categories by their Source.
 export const CATEGORIES = ['personal', 'homework', 'email', 'calling'];
 export const CATEGORY_LABEL = { personal: 'Personal', homework: 'Homework', email: 'Email', calling: 'Calling' };
@@ -118,7 +180,7 @@ export function serialToDate(serial) {
 
 // Returns { fieldKey: columnIndex } for one tab, plus the list of missing required headers.
 export function mapColumns(tabKey, headerRow) {
-  return mapFields(TABS[tabKey].fields, headerRow);
+  return mapFields(tabDef(tabKey).fields, headerRow);
 }
 
 export function mapFields(fields, headerRow) {
@@ -165,17 +227,18 @@ function asNumber(v) {
 
 // Turns one sheet row into an item. `index` is the 0-based data row (sheet row = index + 2).
 export function rowToItem(tabKey, row, cols, index) {
-  const fields = TABS[tabKey].fields;
+  const fields = tabDef(tabKey).fields;
   const item = { kind: tabKey, index };
   for (const [key, def] of Object.entries(fields)) {
     const raw = cols[key] === undefined ? undefined : row[cols[key]];
     if (def.type === 'bool') item[key] = asBool(raw);
     else if (def.type === 'date') item[key] = asSerial(raw);
     else if (def.type === 'number') item[key] = asNumber(raw);
+    else if (def.type === 'raw') item[key] = typeof raw === 'number' ? raw : asText(raw).trim();
     else item[key] = asText(raw).trim();
   }
   if (tabKey === 'tasks') item.finished = item.done || item.skip;
-  else item.finished = item.done;
+  else if (tabKey === 'projects') item.finished = item.done;
   return item;
 }
 
@@ -186,6 +249,7 @@ export function isBlankItem(item) {
 // Converts a field value to a Sheets API CellData for updateCells.
 export function toCell(type, value) {
   if (value === null || value === undefined || value === '') return {};
+  if (type === 'raw') return rawCell(value);
   if (type === 'bool') return { userEnteredValue: { boolValue: !!value } };
   if (type === 'date') {
     const serial = typeof value === 'number' ? value : isoToSerial(value);

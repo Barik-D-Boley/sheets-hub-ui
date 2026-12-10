@@ -1,6 +1,6 @@
 // Caches the app shell so the app opens with a bad connection.
 // Sheet data never goes through here: Google API requests are not intercepted.
-const CACHE_VERSION = 'hub-v6';
+const CACHE_VERSION = 'hub-v7';
 const SHELL = [
   './',
   'index.html',
@@ -9,6 +9,7 @@ const SHELL = [
   'js/auth.js',
   'js/config.js',
   'js/demo.js',
+  'js/morning.js',
   'js/schema.js',
   'js/sheets.js',
   'js/store.js',

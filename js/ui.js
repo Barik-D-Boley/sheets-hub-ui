@@ -1,6 +1,7 @@
 // Rendering and event handling.
 import { todaySerial, serialToDate, serialToISO, isoToSerial, whoOf, whoAllowed, WHO_MODES, categoryOf, phaseLabel, CATEGORIES, CATEGORY_LABEL, CATEGORY_SOURCE } from './schema.js';
 import { RECENT_DONE_DAYS } from './config.js';
+import { Morning } from './morning.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -17,11 +18,17 @@ const ICON = {
   out: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>',
   grip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg>',
   sort: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>',
   help: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg>',
 };
 
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Escape text and turn web addresses into links, keeping line breaks.
+function linkify(text) {
+  return esc(text).replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
 }
 
 const WHO_KEY = 'hub.who';
@@ -43,7 +50,7 @@ function dueLabel(serial, today) {
   return { text: d.toLocaleDateString(undefined, opts), cls: '' };
 }
 
-function dayLabel(serial, today) {
+export function dayLabel(serial, today) {
   if (serial === today) return 'Today';
   if (serial === today - 1) return 'Yesterday';
   return serialToDate(serial).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
@@ -104,6 +111,7 @@ export class UI {
     this.toastEl = $('#toast');
     this.leaving = new Set();
     this.openDetails = new Set();
+    this.morning = new Morning(this);
     this.bind();
   }
 
@@ -203,6 +211,7 @@ export class UI {
     for (const d of this.view.querySelectorAll('details[data-key]')) {
       if (this.openDetails.has(d.dataset.key)) d.open = true;
     }
+    this.morning.maybeStart();
   }
 
   renderSync() {
@@ -292,12 +301,22 @@ export class UI {
     if (indent) cls.push('is-indented');
     return `<li class="${cls.join(' ')}" data-row="${esc(item.id)}">
       <button class="check" type="button" role="checkbox" aria-checked="${checked}" aria-label="${esc(label)}" data-action="toggle" data-kind="${item.kind}" data-id="${esc(item.id)}"><span class="box">${ICON.check}</span></button>
-      <button class="row-main" type="button" data-action="edit" data-kind="${item.kind}" data-id="${esc(item.id)}">
+      <button class="row-main" type="button" data-action="view" data-kind="${item.kind}" data-id="${esc(item.id)}">
         <span class="row-title">${esc(title)}</span>
         ${sub ? `<span class="row-sub">${esc(sub)}</span>` : ''}
         ${chips.length ? `<span class="chips">${chips.join('')}</span>` : ''}
       </button>
     </li>`;
+  }
+
+  // Steps as a checklist: each phase is a label with its steps indented under it.
+  phaseRows(steps, opts = {}) {
+    let rows = '';
+    for (const [phase, items] of phasesOf(steps)) {
+      if (phase) rows += `<li class="phase-label">${esc(phaseLabel(phase))}</li>`;
+      rows += items.map((i) => this.rowHtml(i, { ...opts, indent: !!phase })).join('');
+    }
+    return rows;
   }
 
   section(title, items, opts = {}) {
@@ -319,28 +338,49 @@ export class UI {
     const today = todaySerial();
     const open = this.store.items.tasks.filter((t) => !t.finished);
     const inCat = this.taskCat === 'all' ? open : open.filter((t) => categoryOf(t.source) === this.taskCat);
-    const shown = inCat.filter((t) => this.visible(t));
+    // Today's plan sits on top (All category, under All or Me), and its tasks
+    // aren't repeated below.
+    const planIds = this.store.planIds(today);
+    const showPlan = this.taskCat === 'all' && (this.mode === 'all' || this.mode === 'me');
+    const all = [...this.store.items.tasks, ...this.store.items.projects];
+    const planned = showPlan && planIds ? planIds.map((id) => all.find((i) => i.id === id)).filter(Boolean) : [];
+    const inPlan = new Set(planned.map((i) => i.id));
+    const shown = inCat.filter((t) => this.visible(t) && !inPlan.has(t.id));
     const byDue = (a, b) => a.due - b.due || a.index - b.index;
     const overdue = shown.filter((t) => t.due !== null && t.due < today).sort(byDue);
     const dueToday = shown.filter((t) => t.due === today);
-    const upcoming = shown.filter((t) => t.due !== null && t.due > today).sort(byDue);
+    const tomorrow = shown.filter((t) => t.due === today + 1);
+    const upcoming = shown.filter((t) => t.due !== null && t.due > today + 1).sort(byDue);
     const noDate = shown.filter((t) => t.due === null);
     const chips = ['all', ...CATEGORIES].map((c) => {
       const n = (c === 'all' ? open : open.filter((t) => categoryOf(t.source) === c)).filter((t) => this.visible(t)).length;
       return `<button type="button" class="cat-chip${c === 'all' ? '' : ` cat-${c}`}" data-action="task-cat" data-cat="${c}" aria-pressed="${c === this.taskCat}">${esc(c === 'all' ? 'All' : CATEGORY_LABEL[c])}<span class="n">${n}</span></button>`;
     }).join('');
     let html = `<div class="cat-chips" role="group" aria-label="Category">${chips}</div>`;
+    if (showPlan && planned.length) {
+      const done = planned.filter((i) => i.finished).length;
+      html += `<section class="section plan">
+        <h2 class="section-head">Today's plan <span class="count">${done}/${planned.length}</span><button class="btn btn-sm btn-link" type="button" data-action="plan-today">Change</button></h2>
+        <ul class="list">${planned.map((i) => this.rowHtml(i, { context: i.kind === 'projects' ? i.name : '' })).join('')}</ul>
+      </section>`;
+    } else if (showPlan && !planIds) {
+      html += `<button class="plan-cta" type="button" data-action="plan-today">${ICON.plus}Plan today</button>`;
+    }
     const waiting = this.waiting(inCat);
-    const hidden = inCat.length - shown.length - waiting.length;
+    const hidden = inCat.filter((t) => !inPlan.has(t.id)).length - shown.length - waiting.filter((t) => !inPlan.has(t.id)).length;
+    if (!shown.length && planned.length) {
+      return `${html}${this.waitingSection(waiting, 'tasks')}${this.hiddenNote(hidden, 'task')}`;
+    }
     if (!shown.length) {
       const what = this.taskCat === 'all' ? 'open tasks' : `open ${CATEGORY_LABEL[this.taskCat].toLowerCase()} tasks`;
       return `${html}<div class="empty"><strong>All clear</strong>No ${what}${this.mode === 'all' ? '' : ` for ${MODE_LABEL[this.mode]}`}.</div>${this.waitingSection(waiting, 'tasks')}${this.hiddenNote(hidden, 'task')}`;
     }
-    // No-date tasks sit right under Overdue so they don't sink to the bottom.
+    // Today first; no-date tasks sit right under Overdue so they don't sink to the bottom.
     html += [
+      this.section('Today', dueToday),
       this.section('Overdue', overdue, { cls: 'is-overdue' }),
       this.section('No due date', noDate),
-      this.section('Today', dueToday),
+      this.section('Tomorrow', tomorrow),
       this.section('Upcoming', upcoming),
       this.waitingSection(waiting, 'tasks'),
       this.hiddenNote(hidden, 'task'),
@@ -378,13 +418,12 @@ export class UI {
           <span class="proj-count">${steps.length - open.length}/${steps.length}</span>
           ${ICON.chevron}
         </a>`;
-      if (!open.length) { finished.push(`<section class="proj is-finished">${head}</section>`); continue; }
-      let rows = '';
-      for (const [phase, items] of phasesOf(open)) {
-        if (phase) rows += `<li class="phase-label">${esc(phaseLabel(phase))}</li>`;
-        rows += items.map((i) => this.rowHtml(i, { indent: !!phase })).join('');
+      if (!open.length) {
+        // Finished: its done steps by phase, folded under the project's name.
+        finished.push(`<section class="proj is-finished">${head}<details class="finished nested" data-key="fin-${esc(type)}-${esc(g.name)}"><summary>${ICON.chevron}Steps (${steps.length})</summary><ul class="list checklist">${this.phaseRows(steps)}</ul></details></section>`);
+        continue;
       }
-      html += `<section class="proj">${head}<ul class="list checklist">${rows}</ul></section>`;
+      html += `<section class="proj">${head}<ul class="list checklist">${this.phaseRows(open)}</ul></section>`;
     }
     // Waiting steps, in priority order, each labeled with its project.
     html += this.waitingSection(this.waiting(groups.flatMap((g) => g.steps)), type, { context: true });
@@ -495,7 +534,7 @@ export class UI {
       }
     }
     if (done.length) {
-      html += `<details class="finished" data-key="fin-g-${esc(type)}-${esc(name)}"><summary>${ICON.chevron}Show finished (${done.length})</summary><ul class="list">${done.map((i) => this.rowHtml(i, { showPhase: true })).join('')}</ul></details>`;
+      html += `<details class="finished" data-key="fin-g-${esc(type)}-${esc(name)}"><summary>${ICON.chevron}Show finished (${done.length})</summary><ul class="list checklist">${this.phaseRows(done)}</ul></details>`;
     }
     const waiting = this.waiting(all);
     html += this.waitingSection(waiting, `g-${type}-${name}`);
@@ -520,9 +559,22 @@ export class UI {
     }
     let html = '';
     for (const [day, items] of days) {
-      html += `<section class="section"><h2 class="section-head">${esc(dayLabel(day, today))} <span class="count">${items.length}</span></h2><ul class="list">${
-        items.map((i) => this.rowHtml(i, { context: i.kind === 'projects' ? i.name : '' })).join('')
-      }</ul></section>`;
+      // Tasks first, then each project's steps by phase.
+      const tasks = items.filter((i) => i.kind === 'tasks');
+      const byGroup = new Map();
+      for (const i of items) {
+        if (i.kind !== 'projects') continue;
+        const k = `${i.type}|${i.name}`;
+        if (!byGroup.has(k)) byGroup.set(k, []);
+        byGroup.get(k).push(i);
+      }
+      let body = tasks.length ? `<ul class="list">${tasks.map((i) => this.rowHtml(i)).join('')}</ul>` : '';
+      for (const steps of byGroup.values()) {
+        const { type, name } = steps[0];
+        steps.sort((a, b) => a.index - b.index);
+        body += `<div class="done-group"><a class="done-group-head" href="${this.groupHref(type, name)}">${esc(name)}</a><ul class="list checklist">${this.phaseRows(steps)}</ul></div>`;
+      }
+      html += `<section class="section"><h2 class="section-head">${esc(dayLabel(day, today))} <span class="count">${items.length}</span></h2>${body}</section>`;
     }
     html += this.hiddenNote(all.length - shown.length, 'item');
     return html;
@@ -539,10 +591,11 @@ export class UI {
     if (!el) return;
     const { action, kind, id } = el.dataset;
     if (action === 'toggle') this.toggle(el, this.find(kind, id));
-    else if (action === 'edit') { const it = this.find(kind, id); if (it) this.openEdit(it); }
+    else if (action === 'view') { const it = this.find(kind, id); if (it) this.openView(it); }
     else if (action === 'add-step') this.openAdd({ type: 'step', group: { type: el.dataset.type, name: el.dataset.name } });
     else if (action === 'rename') this.openRename(el.dataset.type, el.dataset.name);
     else if (action === 'reorder') this.openReorder(el.dataset.type);
+    else if (action === 'plan-today') this.morning.only('plan');
     else if (action === 'task-cat') {
       this.taskCat = el.dataset.cat;
       try { localStorage.setItem(TASK_CAT_KEY, this.taskCat); } catch { /* ignore */ }
@@ -726,7 +779,8 @@ export class UI {
 
   defaultAddType() {
     const r = this.route();
-    if (r.view === 'projects' || r.view === 'goals') return 'step';
+    if (r.view === 'projects') return 'project';
+    if (r.view === 'goals') return 'goal';
     if (r.view === 'group') return 'step';
     return 'task';
   }
@@ -809,6 +863,50 @@ export class UI {
       this.toast(ok ? `${gType} added` : `Couldn't add the ${gType.toLowerCase()}.`, { error: !ok });
       if (ok) location.hash = this.groupHref(gType, name);
     }
+  }
+
+  // Read-only view of a row: the full text and details, with Edit, Copy and Done.
+  openView(item) {
+    const isTask = item.kind === 'tasks';
+    const today = todaySerial();
+    const title = isTask ? item.item : item.task;
+    const body = isTask ? item.notes : item.details;
+    const facts = [];
+    const fact = (label, value) => { if (value) facts.push(`<dt>${esc(label)}</dt><dd>${value}</dd>`); };
+    if (isTask) {
+      fact('Due', item.due !== null ? esc(dueLabel(item.due, today).text) : 'No date');
+      fact('Source', esc(item.source));
+    } else {
+      fact(item.type, `<a href="${this.groupHref(item.type, item.name)}" data-close-link>${esc(item.name)}</a>`);
+      fact('Phase', esc(phaseLabel(item.phase)));
+      fact('Flag', esc(item.flag));
+    }
+    const who = whoOf(item.who);
+    fact("Who's next", who === 'me' ? 'Me' : esc(WHO_LABEL[who]));
+    const dev = (item.device || '').toLowerCase();
+    fact('Where', dev === 'computer' ? 'Computer (laptop or desktop)' : dev === 'desktop' ? 'Home desktop only' : 'Anywhere, including the phone');
+    if (item.finished) fact(item.skip ? 'Skipped' : 'Done', item.doneOn !== null ? esc(dayLabel(item.doneOn, today)) : 'Yes');
+    this.showDialog(`<form method="dialog" novalidate>
+      <div class="dialog-head"><h2 id="dialog-title">${isTask ? 'Task' : 'Step'}</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="dialog-body">
+        <p class="view-title">${esc(title)}</p>
+        ${body ? `<div class="view-details"><div class="view-details-head"><span>${isTask ? 'Notes' : 'Details'}</span><button class="btn btn-sm" type="button" data-copy>Copy</button></div><div class="view-text">${linkify(body)}</div></div>` : ''}
+        <dl class="view-facts">${facts.join('')}</dl>
+      </div>
+      <div class="dialog-foot"><button class="btn" value="toggle">${item.finished ? 'Mark not done' : 'Mark done'}</button><span class="spacer"></span><button class="btn btn-primary" value="edit">${ICON.edit}Edit</button></div>
+    </form>`, (fd, action) => {
+      if (action === 'edit') { this.openEdit(item); return; }
+      if (action === 'toggle') {
+        this.closeDialog();
+        const btn = this.view.querySelector(`.row[data-row="${CSS.escape(item.id)}"] [data-action="toggle"]`);
+        if (btn) this.toggle(btn, item);
+        else this.store.toggle(item, !item.finished).then((ok) => { if (!ok) this.toast('Couldn\'t save that change.', { error: true }); });
+      }
+    });
+    this.dialog.querySelector('[data-copy]')?.addEventListener('click', async (e) => {
+      try { await navigator.clipboard.writeText(body); e.target.textContent = 'Copied'; } catch { this.toast('Couldn\'t copy.', { error: true }); }
+    });
+    this.dialog.querySelector('[data-close-link]')?.addEventListener('click', () => this.closeDialog());
   }
 
   openEdit(item) {
@@ -898,15 +996,20 @@ export class UI {
 
   openMenu() {
     const live = this.ctx.live;
+    const relay = this.ctx.relay;
     const title = this.store.title || 'Claude Hub';
     this.showDialog(`<form method="dialog">
       <div class="dialog-head"><h2 id="dialog-title">Menu</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div class="dialog-body">
-        <p class="menu-meta">Connected to <strong>${esc(title)}</strong>${live ? '' : ' with sample data. Nothing is saved to Google.'}</p>
+        <p class="menu-meta">Connected to <strong>${esc(title)}</strong>${live ? (relay ? ' through the relay, no sign-in needed.' : '') : ' with sample data. Nothing is saved to Google.'}</p>
         <div class="menu-list">
           ${live ? `<a href="${esc(this.ctx.sheetUrl())}" target="_blank" rel="noopener">${ICON.sheet}Open the sheet in Google Sheets</a>` : ''}
-          ${live ? `<button type="button" data-menu="change">${ICON.swap}Use a different sheet</button>` : ''}
-          ${live ? `<button type="button" data-menu="signout">${ICON.out}Sign out</button>` : `<button type="button" data-menu="exit">${ICON.out}Leave the demo</button>`}
+          ${live && !relay ? `<button type="button" data-menu="change">${ICON.swap}Use a different sheet</button>` : ''}
+          ${live && !relay ? `<button type="button" data-menu="relay">${ICON.swap}Stop signing in (use the relay)</button>` : ''}
+          ${live ? `<button type="button" data-menu="signout">${ICON.out}${relay ? 'Disconnect this device' : 'Sign out'}</button>` : `<button type="button" data-menu="exit">${ICON.out}Leave the demo</button>`}
+          <button type="button" data-menu="morning">${ICON.sun}Morning check-in</button>
+          <button type="button" data-menu="habits">${ICON.check}Habits</button>
+          <button type="button" data-menu="journal">${ICON.edit}Journal</button>
           <a href="https://github.com/barik-d-boley/sheets-hub-ui#readme" target="_blank" rel="noopener">${ICON.help}How it works</a>
         </div>
       </div>
@@ -914,9 +1017,14 @@ export class UI {
     this.dialog.querySelector('.menu-list').addEventListener('click', (e) => {
       const b = e.target.closest('[data-menu]');
       if (!b) return;
+      const m = b.dataset.menu;
+      if (m === 'morning') { this.morning.start(); return; }
+      if (m === 'habits') { this.morning.openHabits(); return; }
+      if (m === 'journal') { this.morning.openJournal(); return; }
       this.closeDialog();
       if (b.dataset.menu === 'change') this.ctx.changeSheet();
       else if (b.dataset.menu === 'signout') this.ctx.signOut();
+      else if (b.dataset.menu === 'relay') this.ctx.setUpRelay();
       else if (b.dataset.menu === 'exit') this.ctx.exitDemo();
     });
   }

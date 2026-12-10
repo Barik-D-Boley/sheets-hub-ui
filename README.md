@@ -24,6 +24,8 @@ Claude can already read and edit Google Sheets through its Sheets connector, so 
 - **Archive**: rows finished more than 90 days ago move to the archive tabs. Nothing is deleted.
 - **Installable**: add it to your home screen and it opens like an app.
 - **Calendar reminders**: an optional Apps Script copies tasks with a due date into a "Claude Hub" Google Calendar, so your phone reminds you. See [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md).
+- **Morning check-in**: the first open each day asks about yesterday's habits, takes a journal entry (Claude tidies it later), and lets you pick today's plan, which shows at the top of Tasks.
+- **No-sign-in relay**: an optional Apps Script that lets the phone use the sheet without Google's hourly sign-in. See [docs/RELAY.md](docs/RELAY.md).
 
 See [docs/FEATURES.md](docs/FEATURES.md) for the full feature list with acceptance criteria, [docs/SHEET.md](docs/SHEET.md) for the sheet layout the app expects, and [docs/SETUP.md](docs/SETUP.md) for the one-time Google Cloud and GitHub Pages setup.
 
