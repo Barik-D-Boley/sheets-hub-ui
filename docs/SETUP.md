@@ -33,3 +33,5 @@ This is a one-time setup, about 10 minutes, all free. You need it so the app can
 4. In Safari, tap **Share** → **Add to Home Screen** (Chrome on Android: menu → **Add to Home screen** or **Install app**).
 
 Sign-in lasts about an hour at a time. After that the app shows **Reconnect**; one tap signs you back in.
+
+To skip signing in altogether, set up the optional relay: [RELAY.md](RELAY.md).

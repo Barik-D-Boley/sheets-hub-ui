@@ -1,6 +1,6 @@
 # Sheet layout
 
-The app reads and writes two tabs, keeps the project ranking in a third, and moves old rows into two archive tabs. It finds columns by their header text in row 1, so column order doesn't matter, but **the header names must stay exactly as written here**.
+The app reads and writes two tabs, keeps the project ranking in a third, moves old rows into two archive tabs, and keeps the morning check-in in four more. It finds columns by their header text in row 1, so column order doesn't matter, but **the header names must stay exactly as written here**.
 
 ## Projects
 
@@ -54,6 +54,58 @@ Two rankings, shared by the app and Claude: one for active projects and one for 
 - Saving an order rewrites the tab as: ranked projects, then ranked goals, then every other row. Whole rows move, so notes stay with their project, and nothing is removed.
 - The app sorts by `Priority`, then by row. Active projects that aren't ranked show after the ranked ones; the next save adds them.
 - Renaming a project in the app renames it here too.
+
+## Morning check-in tabs
+
+Four optional tabs for the morning check-in. The app creates each one, with a bold frozen header row, the first time it saves to it. Columns are found by header name like everywhere else. Rows are never deleted by the app.
+
+### Habits
+
+| Column | Values | Notes |
+|---|---|---|
+| `Habit` | text | The question, e.g. `Read the scriptures`. |
+| `Answers` | text | `Yes / No` (or blank), your own choices separated by `/` (e.g. `No / A little / A lot / Excessively`), or `Number`. |
+| `Active` | checkbox | Unchecked habits aren't asked about. |
+| `ID` | `H-` + 6 letters/digits | |
+
+### Habit Log
+
+One row per habit per day.
+
+| Column | Values | Notes |
+|---|---|---|
+| `Date` | date | The day the answer is about (yesterday, when answered in the morning). |
+| `Habit` | text | The habit's question at the time, for reading. |
+| `Answer` | text or number | One of the habit's choices, or a number. |
+| `Habit ID` | `H-…` | Matches `ID` in Habits. |
+| `ID` | `L-` + 6 letters/digits | |
+
+### Journal
+
+One row per day.
+
+| Column | Values | Notes |
+|---|---|---|
+| `Date` | date | The day the entry is about. |
+| `Raw` | text | What Barik wrote or dictated. Never changed by Claude. |
+| `Entry` | text or blank | The tidied version, written by the daily Claude session. Blank means not tidied yet. Saving new words in the app clears it so it gets tidied again. |
+| `Written` | date | When `Raw` was last saved. |
+| `ID` | `J-` + 6 letters/digits | |
+
+### Today Plan
+
+One row per day.
+
+| Column | Values | Notes |
+|---|---|---|
+| `Date` | date | |
+| `Item IDs` | text | IDs of the picked rows (`T-…` tasks, `P-…` steps), comma-separated, in order. |
+| `Items` | text | Their text, one per line (`Project: step` for steps), so the tab reads on its own. |
+| `ID` | `D-` + 6 letters/digits | |
+
+### Tidying the journal (for Claude)
+
+Once a day, a scheduled Claude session reads Journal and, for each row with `Raw` filled and `Entry` blank, writes a tidied `Entry`: the same events, thoughts and feelings in Barik's own voice and first person, with filler words, false starts and repetition removed, run-ons split, and paragraphs added. It doesn't summarize, add advice, invent anything, or make tasks. It finds rows by `ID`, re-reads right before writing, writes only `Entry`, and never changes `Raw`.
 
 ## Categories
 
