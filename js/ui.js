@@ -972,15 +972,17 @@ export class UI {
 
   openMenu() {
     const live = this.ctx.live;
+    const relay = this.ctx.relay;
     const title = this.store.title || 'Claude Hub';
     this.showDialog(`<form method="dialog">
       <div class="dialog-head"><h2 id="dialog-title">Menu</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div class="dialog-body">
-        <p class="menu-meta">Connected to <strong>${esc(title)}</strong>${live ? '' : ' with sample data. Nothing is saved to Google.'}</p>
+        <p class="menu-meta">Connected to <strong>${esc(title)}</strong>${live ? (relay ? ' through the relay, no sign-in needed.' : '') : ' with sample data. Nothing is saved to Google.'}</p>
         <div class="menu-list">
           ${live ? `<a href="${esc(this.ctx.sheetUrl())}" target="_blank" rel="noopener">${ICON.sheet}Open the sheet in Google Sheets</a>` : ''}
-          ${live ? `<button type="button" data-menu="change">${ICON.swap}Use a different sheet</button>` : ''}
-          ${live ? `<button type="button" data-menu="signout">${ICON.out}Sign out</button>` : `<button type="button" data-menu="exit">${ICON.out}Leave the demo</button>`}
+          ${live && !relay ? `<button type="button" data-menu="change">${ICON.swap}Use a different sheet</button>` : ''}
+          ${live && !relay ? `<button type="button" data-menu="relay">${ICON.swap}Stop signing in (use the relay)</button>` : ''}
+          ${live ? `<button type="button" data-menu="signout">${ICON.out}${relay ? 'Disconnect this device' : 'Sign out'}</button>` : `<button type="button" data-menu="exit">${ICON.out}Leave the demo</button>`}
           <a href="https://github.com/barik-d-boley/sheets-hub-ui#readme" target="_blank" rel="noopener">${ICON.help}How it works</a>
         </div>
       </div>
@@ -991,6 +993,7 @@ export class UI {
       this.closeDialog();
       if (b.dataset.menu === 'change') this.ctx.changeSheet();
       else if (b.dataset.menu === 'signout') this.ctx.signOut();
+      else if (b.dataset.menu === 'relay') this.ctx.setUpRelay();
       else if (b.dataset.menu === 'exit') this.ctx.exitDemo();
     });
   }
