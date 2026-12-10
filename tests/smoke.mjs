@@ -40,6 +40,10 @@ page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 const shot = async (name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, fullPage: false }); };
 const grid = (id) => page.evaluate((i) => window.hub.store.backend.grids[i], id);
+const editRow = async (text) => {
+  await page.locator('.row-main', { hasText: text }).click();
+  await page.locator('button[value="edit"]').click();
+};
 const settle = () => page.waitForFunction(() => window.hub && !window.hub.store.status.loading && window.hub.store.status.saving === 0, null, { timeout: 5000 }).then(() => page.waitForTimeout(1800));
 
 await page.goto(base + '?demo=1#/tasks');
@@ -60,7 +64,7 @@ check(pa.find((r) => r[10] === 'P-dm10aj')?.[pa[0].indexOf('Archived on')] > 400
 // Tasks view
 check(await page.locator('.section-head.is-overdue').count() === 1, 'overdue section shows');
 const heads = await page.locator('.section-head').evaluateAll((els) => els.map((e) => e.firstChild.textContent.trim()));
-check(heads[0] === 'Overdue' && heads[1] === 'No due date', 'no-due-date tasks sit right under overdue');
+check(heads.join('|') === 'Today|Overdue|No due date|Tomorrow|Upcoming', 'task sections: Today, Overdue, No due date, Tomorrow, Upcoming');
 check(await page.locator('.row.cat-homework .chip.cat-homework', { hasText: 'Homework' }).count() >= 2, 'tasks show their category');
 
 // Category chips
@@ -87,6 +91,7 @@ check(await page.locator('.row-title', { hasText: 'Physics problem set 7' }).cou
 await page.goto(base + '?demo=1#/done');
 await page.waitForSelector('text=Physics problem set 7');
 await shot('02-done');
+check(await page.locator('.done-group', { hasText: 'Robot arm controller' }).locator('.phase-label', { hasText: 'Planning' }).count() === 1, 'Done tab groups steps by project and phase');
 await page.locator('[aria-label="Mark not done: Physics problem set 7"]').click();
 await page.waitForTimeout(600);
 await settle();
@@ -121,12 +126,12 @@ check(await page.locator('details.waiting', { hasText: 'Waiting on others (1)' }
 // Give a task to Claude, then take it back
 await page.goto(base + '?demo=1#/tasks');
 await settle();
-await page.locator('.row-main', { hasText: 'Reading: chapter 9' }).click();
+await editRow('Reading: chapter 9');
 await page.selectOption('select[name="who"]', 'Claude');
 await page.locator('button[value="save"]').click();
 await settle();
 check((await grid(1)).find((r) => r[9] === 'T-dm03bc')[10] === 'Claude', 'Give to Claude writes Who');
-await page.locator('.row-main', { hasText: 'Reading: chapter 9' }).click();
+await editRow('Reading: chapter 9');
 check((await page.inputValue('select[name="who"]')) === 'Claude', 'edit form shows Who');
 await page.selectOption('select[name="who"]', '');
 await page.locator('button[value="save"]').click();
@@ -145,7 +150,7 @@ check(await page.locator('text=Email the lab TA').count() === 1, 'added task sho
 
 // Due dates: quick buttons, and "No date" clears one
 check((await page.locator('#who-switch button').first().getAttribute('data-who')) === 'all', 'All is first in the filter');
-await page.locator('.row-main', { hasText: 'Book a dentist appointment' }).click();
+await editRow('Book a dentist appointment');
 const dueBox = await page.locator('input[name="due"]').boundingBox();
 const srcBox = await page.locator('input[name="source"]').boundingBox();
 check(dueBox.y + dueBox.height <= srcBox.y && dueBox.x + dueBox.width <= 390, 'due and source fields don\'t overlap');
@@ -154,7 +159,7 @@ check((await page.inputValue('input[name="due"]')) === '', 'No date empties the 
 await page.locator('button[value="save"]').click();
 await settle();
 check((await grid(1)).find((r) => r[9] === 'T-dm09bi')[3] === '', 'No date clears Due in the sheet');
-await page.locator('.row-main', { hasText: 'Book a dentist appointment' }).click();
+await editRow('Book a dentist appointment');
 await page.locator('.due-quick button', { hasText: 'Tomorrow' }).click();
 await page.locator('button[value="save"]').click();
 await settle();
@@ -164,6 +169,19 @@ check(dueNow === await page.evaluate(() => window.hub.store.items.tasks[0] && Ma
 // Projects view and a project page
 await page.goto(base + '?demo=1#/projects');
 await settle();
+await page.locator('#fab').click();
+check((await page.locator('.type-switch [aria-checked="true"]').textContent()) === 'Project', '+ on Projects opens a new project');
+await page.locator('button[value="cancel"]').click();
+await page.goto(base + '?demo=1#/goals');
+await settle();
+await page.locator('#fab').click();
+check((await page.locator('.type-switch [aria-checked="true"]').textContent()) === 'Goal', '+ on Goals opens a new goal');
+await page.locator('button[value="cancel"]').click();
+await page.goto(base + '?demo=1#/projects');
+await settle();
+await page.locator('details.finished', { hasText: 'Finished projects' }).locator('> summary').click();
+await page.locator('details.nested').first().locator('> summary').click();
+check(await page.locator('.proj.is-finished .row-title', { hasText: 'Publish the site' }).count() === 1, 'finished projects list their done steps');
 await shot('03-projects');
 const projOrder = await page.locator('.proj-name').allTextContents();
 check(projOrder[0] === 'Robot arm controller' && projOrder[1] === 'Budget tracker', 'projects follow Project Priority');
@@ -228,13 +246,24 @@ await page.locator('button[value="save"]').click();
 await settle();
 check((await grid(0)).some((r) => r[4] === 'Calibrate the servos' && r[3] === '[4] Testing'), 'new phase is saved');
 
+// Tapping a step opens a read-only view; Edit is a separate button
+await page.locator('.row-main', { hasText: 'Set up the PlatformIO project' }).click();
+check(await page.locator('.view-title', { hasText: 'Set up the PlatformIO project' }).count() === 1
+  && await page.locator('.view-text', { hasText: 'pio project init --board uno' }).count() === 1
+  && await page.locator('textarea[name="task"]').count() === 0, 'tapping a step opens a read-only view with its details');
+check(await page.locator('.view-facts dd', { hasText: 'Firmware' }).count() === 1 && await page.locator('[data-copy]').count() === 1, 'view shows phase and a Copy button');
+await shot('04b-view');
+await page.locator('button[value="edit"]').click();
+check((await page.inputValue('textarea[name="task"]')) === 'Set up the PlatformIO project', 'Edit opens the form');
+await page.locator('button[value="cancel"]').click();
+
 // Editing keeps the step's phase selected
-await page.locator('.row-main', { hasText: 'Calibrate the servos' }).click();
+await editRow('Calibrate the servos');
 check((await page.inputValue('select[name="phase"]')) === '[4] Testing', 'edit form shows the step\'s phase');
 await page.locator('button[value="cancel"]').click();
 
 // Edit a step
-await page.locator('.row-main', { hasText: 'Order the servo motors' }).click();
+await editRow('Order the servo motors');
 await page.fill('textarea[name="task"]', 'Order the servo motors (MG996R)');
 await page.locator('button[value="save"]').click();
 await settle();
@@ -267,7 +296,7 @@ check(ws && ws[0] === 4 && ws[2] === 'Project', 'new project gets the next numbe
 check(await page.locator('h2:has-text("Weather station")').count() === 1, 'opens the new project');
 
 // Delete
-await page.locator('.row-main', { hasText: 'Pick a sensor' }).click();
+await editRow('Pick a sensor');
 page.once('dialog', (d) => d.accept());
 await page.locator('button[value="delete"]').click();
 await settle();
